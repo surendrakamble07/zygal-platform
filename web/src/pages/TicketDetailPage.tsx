@@ -129,7 +129,7 @@ export default function TicketDetailPage() {
         .from('sites')
         .select('id, branch_code, branch_name, state, status')
         .eq('id', ticket.data!.site_id)
-        .single()
+        .maybeSingle()
       if (error) throw error
       return data
     },
@@ -558,7 +558,7 @@ export default function TicketDetailPage() {
         {projectAccess.isError && <div className="banner error" role="alert">Could not verify project access: {projectAccess.error.message}</div>}
         {site.isError ? <div className="banner error" role="alert">Could not load site: {site.error.message}</div> : (
           <dl className="ticket-site-info">
-            <div><dt>Site</dt><dd>{site.data ? `${site.data.branch_code}${site.data.branch_name ? ` — ${site.data.branch_name}` : ''}` : 'Loading...'}</dd></div>
+            <div><dt>Site</dt><dd>{site.isLoading ? 'Loading...' : site.data ? `${site.data.branch_code}${site.data.branch_name ? ` — ${site.data.branch_name}` : ''}` : 'Site details unavailable'}</dd></div>
             <div><dt>State</dt><dd>{site.data?.state ?? '—'}</dd></div>
             <div><dt>Site status</dt><dd>{site.data?.status ?? '—'}</dd></div>
           </dl>
