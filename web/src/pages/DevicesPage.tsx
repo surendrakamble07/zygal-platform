@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import JSZip from "jszip";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../auth/auth-context";
+import PageHeader from "../components/PageHeader";
 import StatusBadge from "../components/StatusBadge";
 import Pagination from "../components/Pagination";
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from "../components/TestDataControls";
+import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from "../lib/route-context";
+import { useToast } from "../components/ToastProvider";
 
 const PAGE_SIZE = 25;
 
@@ -22,6 +25,25 @@ interface DeviceRow {
   device_status: string;
   branch_code: string;
   project_name: string;
+}
+
+interface DeviceListContext {
+  page: number
+  searchInput: string
+  search: string
+  status: string
+  dummyFilter: DummyFilter
+}
+
+function isDeviceListContext(value: unknown): value is DeviceListContext {
+  if (!isRecord(value)) return false
+  return typeof value.page === 'number'
+    && Number.isInteger(value.page)
+    && value.page >= 0
+    && typeof value.searchInput === 'string'
+    && typeof value.search === 'string'
+    && typeof value.status === 'string'
+    && (value.dummyFilter === 'real' || value.dummyFilter === 'test' || value.dummyFilter === 'all')
 }
 
 function NoPhoto() {
@@ -51,30 +73,34 @@ function SimPhoto({ src, name }: { src: string | null; name: string | null }) {
 
 export default function DevicesPage() {
   const { profile } = useAuth();
+  const toast = useToast();
+  const location = useLocation();
+  const restoredContext = readPageContext(location.state, "devices", isDeviceListContext);
   const isAdmin = profile?.role === "admin";
   const queryClient = useQueryClient();
-  const [page, setPage] = useState(0);
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
-  const [dummyFilter, setDummyFilter] = useState<DummyFilter>("real");
-  const [actionError, setActionError] = useState("");
+  const [page, setPage] = useState(() => restoredContext?.page ?? 0);
+  const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? "");
+  const [search, setSearch] = useState(() => restoredContext?.search ?? "");
+  const [status, setStatus] = useState(() => restoredContext?.status ?? "");
+  const [dummyFilter, setDummyFilter] = useState<DummyFilter>(() => restoredContext?.dummyFilter ?? "real");
+  const previousSearchInput = useRef(searchInput);
   const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const toggleTestData = useMutation({
     mutationFn: async ({ id, is_dummy }: { id: string; is_dummy: boolean }) => {
       const { error } = await supabase.from("devices").update({ is_dummy }).eq("id", id);
       if (error) throw error;
     },
-    onSuccess: () => {
-      setActionError("");
+    onSuccess: (_data, variables) => {
+      toast.success(variables.is_dummy ? "SIM card marked as test data." : "SIM card removed from test data.");
       void queryClient.invalidateQueries({ queryKey: ["devices-all"] });
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   });
 
   useEffect(() => {
+    if (previousSearchInput.current === searchInput) return;
+    previousSearchInput.current = searchInput;
     const t = window.setTimeout(() => {
       setSearch(searchInput.trim());
       setPage(0);
@@ -138,6 +164,13 @@ export default function DevicesPage() {
 
   const rows = useMemo(() => devices.data?.rows ?? [], [devices.data]);
   const total = devices.data?.total ?? 0;
+  const deviceListContext = createPageContext("devices", {
+    page,
+    searchInput,
+    search,
+    status,
+    dummyFilter,
+  });
 
   const exportRows = useMemo(() => rows.map((row) => ({
     branch_code: row.branch_code,
@@ -153,7 +186,6 @@ export default function DevicesPage() {
   async function exportSimZip() {
     if (!rows.length) return;
     setExporting(true);
-    setExportError(null);
     try {
       const zip = new JSZip();
       const csvHeader = [
@@ -203,9 +235,14 @@ export default function DevicesPage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      if (failures > 0) {
+        toast.error(`SIM card ZIP downloaded, but ${failures} photo(s) could not be included.`);
+      } else {
+        toast.success("SIM card export downloaded.");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "The SIM ZIP export failed.";
-      setExportError(message);
+      toast.error(message);
     } finally {
       setExporting(false);
     }
@@ -213,21 +250,16 @@ export default function DevicesPage() {
 
   return (
     <section className="card">
-      <div className="head-row">
-        <h2>SIM Cards</h2>
-        <button type="button" className="secondary" onClick={exportSimZip} disabled={exporting || rows.length === 0}>
-          {exporting ? "Preparing ZIP..." : "Export ZIP"}
-        </button>
-      </div>
+      <PageHeader
+        title="SIM Cards"
+        description={'To add a SIM card, open its site under Sites and use "Add SIM card" there.'}
+        actions={
+          <button type="button" className="secondary" onClick={exportSimZip} disabled={exporting || rows.length === 0}>
+            {exporting ? "Preparing ZIP..." : "Export ZIP"}
+          </button>
+        }
+      />
 
-      {exportError && (
-        <div className="banner error" role="alert">{exportError}</div>
-      )}
-      <p className="muted small">
-        To add a SIM card, open its site under Sites and use "Add SIM card" there.
-      </p>
-
-      {actionError && <div className="banner error" role="alert">{actionError}</div>}
       <div className="filters">
         <input
           type="search"
@@ -290,7 +322,12 @@ export default function DevicesPage() {
                 </div>
                 <p className="sim-card-number">{sim.sim_number || "No SIM number"}</p>
                 <div className="sim-card-site">
-                  <Link to={`/sites/${sim.site_id}`}>{sim.branch_code}</Link>
+                  <Link
+                    to={`/sites/${sim.site_id}`}
+                    state={createDetailNavigationState(location, deviceListContext)}
+                  >
+                    {sim.branch_code}
+                  </Link>
                   <span>{sim.project_name}</span>
                 </div>
                 <dl className="sim-card-details">

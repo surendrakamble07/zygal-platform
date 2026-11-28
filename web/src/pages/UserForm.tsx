@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { useProjects } from '../lib/queries'
 import { callProvision } from '../lib/user-queries'
 import type { EmployeeRow, Role } from '../lib/user-types'
+import { useToast } from '../components/ToastProvider'
 
 interface Props {
   employee: EmployeeRow | null
@@ -32,6 +33,7 @@ const PAGE_OPTIONS = [
 export default function UserForm({ employee, onClose }: Props) {
   const { profile } = useAuth()
   const qc = useQueryClient()
+  const toast = useToast()
   const projects = useProjects()
   const authorizedProjectQuery = useQuery({
     queryKey: ['profile-projects', employee?.id],
@@ -128,9 +130,12 @@ export default function UserForm({ employee, onClose }: Props) {
       void qc.invalidateQueries({ queryKey: ['employees'] })
       void qc.invalidateQueries({ queryKey: ['profile-projects'] })
       void qc.invalidateQueries({ queryKey: ['employee-project-names'] })
+      toast.success(employee ? 'Employee details saved.' : 'The employee has been created successfully!', {
+        celebration: !employee,
+      })
       onClose()
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => toast.error(err.message),
   })
 
   function submit(e: FormEvent) {

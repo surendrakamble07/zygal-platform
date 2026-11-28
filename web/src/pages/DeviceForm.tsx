@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import type { Device } from '../lib/device-types'
+import { useToast } from '../components/ToastProvider'
 
 interface Props {
   siteId: string
@@ -31,6 +32,7 @@ const MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
 export default function DeviceForm({ siteId, device, onClose }: Props) {
   const qc = useQueryClient()
+  const toast = useToast()
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(FIELDS.map((f) => [f.key, (device?.[f.key] as string | null) ?? ''])),
   )
@@ -104,9 +106,12 @@ export default function DeviceForm({ siteId, device, onClose }: Props) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['devices', 'by-site', siteId] })
       void qc.invalidateQueries({ queryKey: ['devices-all'] })
+      toast.success(device ? 'SIM card details saved.' : 'SIM card added successfully.', {
+        celebration: !device,
+      })
       onClose()
     },
-    onError: (err) => setError(
+    onError: (err) => toast.error(
       err instanceof Error && err.message.startsWith('Could not upload SIM photo:')
         ? err.message
         : friendlyError(err),

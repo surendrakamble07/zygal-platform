@@ -1,14 +1,18 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/auth-context'
+import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
+import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import { supabase } from '../lib/supabase'
+import { resolveDetailNavigationState } from '../lib/route-context'
 import {
   getProjectTeamLeadIds,
   insertTicketNotifications,
   invalidateTicketNotificationQueries,
 } from '../lib/ticket-notifications'
+import { useToast } from '../components/ToastProvider'
 
 interface TicketRecord {
   id: string
@@ -91,21 +95,25 @@ function formatTimestamp(value: string) {
 
 export default function TicketDetailPage() {
   const { ticketId } = useParams()
+  const location = useLocation()
   const { profile } = useAuth()
   const queryClient = useQueryClient()
+  const toast = useToast()
   const [workLogNote, setWorkLogNote] = useState('')
   const [comment, setComment] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [reopenRemark, setReopenRemark] = useState('')
   const [isReopenModalOpen, setIsReopenModalOpen] = useState(false)
-  const [statusError, setStatusError] = useState('')
-  const [formError, setFormError] = useState('')
-  const [notificationError, setNotificationError] = useState('')
+  const [cancelReasonError, setCancelReasonError] = useState('')
   const [contributionDraft, setContributionDraft] = useState<ContributorDraft[] | null>(null)
   const [newContributorId, setNewContributorId] = useState('')
   const [contributionReason, setContributionReason] = useState('')
-  const [contributionError, setContributionError] = useState('')
   const isLeadOrAdmin = profile?.role === 'team_lead' || profile?.role === 'admin'
+  const backNavigation = resolveDetailNavigationState(
+    location.state,
+    '/tickets',
+    (pathname) => pathname === '/tickets',
+  )
 
   const ticket = useQuery({
     queryKey: ['ticket', ticketId],
@@ -371,10 +379,10 @@ export default function TicketDetailPage() {
     },
     onSuccess: () => {
       setWorkLogNote('')
-      setFormError('')
+      toast.success('Work log added.')
       void refreshTicket()
     },
-    onError: (error: Error) => setFormError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
   const addComment = useMutation({
     mutationFn: async () => {
@@ -387,7 +395,7 @@ export default function TicketDetailPage() {
     },
     onSuccess: async () => {
       setComment('')
-      setFormError('')
+      toast.success('Comment posted.')
       void refreshTicket()
       try {
         if (ticket.data && profile?.id) {
@@ -405,12 +413,11 @@ export default function TicketDetailPage() {
           )
           invalidateTicketNotificationQueries(queryClient, recipientsToNotify)
         }
-        setNotificationError('')
       } catch (error) {
-        setNotificationError(`Comment posted, but the notification could not be sent: ${error instanceof Error ? error.message : String(error)}`)
+        toast.error(`Comment posted, but the notification could not be sent: ${error instanceof Error ? error.message : String(error)}`)
       }
     },
-    onError: (error: Error) => setFormError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
   const uploadAttachment = useMutation({
     mutationFn: async (file: File) => {
@@ -434,10 +441,10 @@ export default function TicketDetailPage() {
       }
     },
     onSuccess: () => {
-      setFormError('')
+      toast.success('Attachment uploaded.')
       void refreshTicket()
     },
-    onError: (error: Error) => setFormError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
   const lifecycleAction = useMutation({
     mutationFn: async ({ action, remark }: { action: 'Submit' | 'Close' | 'Reopen'; remark?: string }) => {
@@ -458,15 +465,22 @@ export default function TicketDetailPage() {
       }
     },
     onSuccess: async (_data, variables) => {
-      setStatusError('')
       if (variables.action === 'Reopen') {
         setReopenRemark('')
         setIsReopenModalOpen(false)
       }
+      toast.success(
+        variables.action === 'Submit'
+          ? 'Ticket submitted for review successfully!'
+          : variables.action === 'Close'
+            ? 'Ticket approved successfully!'
+            : 'Ticket reopened successfully!',
+        { celebration: true },
+      )
       await refreshTicket()
     },
     onError: async (error: Error, variables) => {
-      setStatusError(error.message)
+      toast.error(error.message)
       if (error.message.includes('This ticket was already closed or reopened by someone else. Refresh to see the latest status.')) {
         await refreshTicket()
         if (variables.action === 'Reopen') setIsReopenModalOpen(false)
@@ -494,11 +508,12 @@ export default function TicketDetailPage() {
       if (updateError) throw updateError
     },
     onSuccess: async () => {
-      setStatusError('')
       setCancelReason('')
+      setCancelReasonError('')
+      toast.success('Ticket cancelled.')
       await refreshTicket()
     },
-    onError: (error: Error) => setStatusError(error.message),
+    onError: (error: Error) => toast.error(error.message),
     onSettled: () => refreshMyTicketNotifications(),
   })
   const saveContributions = useMutation({
@@ -519,12 +534,12 @@ export default function TicketDetailPage() {
       if (error) throw error
     },
     onSuccess: () => {
-      setContributionError('')
       setContributionDraft(null)
       setContributionReason('')
+      toast.success('Contribution percentages saved successfully!', { celebration: true })
       void queryClient.invalidateQueries({ queryKey: ['ticket-contributions', ticketId] })
     },
-    onError: (error: Error) => setContributionError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
 
   function submitComment(event: FormEvent) {
@@ -533,7 +548,14 @@ export default function TicketDetailPage() {
   }
 
   if (ticket.isLoading) return <section className="card">Loading ticket...</section>
-  if (ticket.isError) return <section className="card"><div className="banner error" role="alert">{ticket.error.message}</div><Link className="link" to="/tickets">Back to Tickets</Link></section>
+  if (ticket.isError) {
+    return (
+      <section className="card">
+        <div className="banner error" role="alert">{ticket.error.message}</div>
+        <Link className="link" to={backNavigation.returnTo} state={backNavigation.context}>Back to Tickets</Link>
+      </section>
+    )
+  }
   if (!ticket.data) return null
 
   const status = ticket.data.status
@@ -544,17 +566,19 @@ export default function TicketDetailPage() {
   return (
     <div className="ticket-detail-page">
       <section className="card">
-        <div className="head-row">
-          <div>
-            <Link className="link" to="/tickets">← Tickets</Link>
-            <h1>Ticket details</h1>
-          </div>
-          <StatusBadge status={status} />
-        </div>
-        <p className="muted small">Created {formatTimestamp(ticket.data.created_at)}</p>
-        {formError && <div className="banner error" role="alert">{formError}</div>}
-        {notificationError && <div className="banner error" role="alert">{notificationError}</div>}
-        {statusError && !isReopenModalOpen && <div className="banner error" role="alert">{statusError}</div>}
+        <PageHeader
+          title="Ticket details"
+          description={`Created ${formatTimestamp(ticket.data.created_at)}`}
+          breadcrumbs={[
+            { label: 'Tickets', to: backNavigation.returnTo, state: backNavigation.context },
+            {
+              label: site.data
+                ? `${site.data.branch_code}${site.data.branch_name ? ` — ${site.data.branch_name}` : ''}`
+                : 'Ticket details',
+            },
+          ]}
+          actions={<StatusBadge status={status} />}
+        />
         {projectAccess.isError && <div className="banner error" role="alert">Could not verify project access: {projectAccess.error.message}</div>}
         {site.isError ? <div className="banner error" role="alert">Could not load site: {site.error.message}</div> : (
           <dl className="ticket-site-info">
@@ -572,14 +596,14 @@ export default function TicketDetailPage() {
           <table>
             <thead><tr><th>Employee</th><th>Assigned</th><th>Unassigned</th><th>State</th></tr></thead>
             <tbody>
-              {assignmentHistory.isLoading && <tr><td colSpan={4}>Loading assignments...</td></tr>}
-              {!assignmentHistory.isLoading && assignmentHistory.data?.length === 0 && <tr><td colSpan={4}>No assignment history.</td></tr>}
+              {assignmentHistory.isLoading && <TableSkeleton columns={4} />}
+              {!assignmentHistory.isLoading && assignmentHistory.data?.length === 0 && <TableEmptyState columns={4} message="No assignment history." />}
               {assignmentHistory.data?.map((assignment) => (
                 <tr key={assignment.id}>
                   <td>{assignment.full_name}</td>
                   <td>{formatTimestamp(assignment.assigned_at)}</td>
                   <td>{assignment.unassigned_at ? formatTimestamp(assignment.unassigned_at) : '—'}</td>
-                  <td><span className={`status-badge ${assignment.is_current ? 'success' : 'neutral'}`}>{assignment.is_current ? 'Current' : 'Historical'}</span></td>
+                  <td><StatusBadge status={assignment.is_current ? 'Current' : 'Historical'} /></td>
                 </tr>
               ))}
             </tbody>
@@ -700,7 +724,6 @@ export default function TicketDetailPage() {
                   className="secondary"
                   disabled={lifecycleAction.isPending}
                   onClick={() => {
-                    setStatusError('')
                     setIsReopenModalOpen(true)
                   }}
                 >
@@ -714,14 +737,25 @@ export default function TicketDetailPage() {
             <form className="grid-form" onSubmit={(event) => {
               event.preventDefault()
               if (!cancelReason.trim()) {
-                setStatusError('Enter a cancellation reason.')
+                setCancelReasonError('Enter a cancellation reason.')
                 return
               }
+              setCancelReasonError('')
               statusAction.mutate({ reason: cancelReason.trim() })
             }}>
               <label className="full">
                 <span className="field-caption">Cancellation reason</span>
-                <textarea value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} required rows={2} />
+                <textarea
+                  value={cancelReason}
+                  onChange={(event) => {
+                    setCancelReason(event.target.value)
+                    if (event.target.value.trim()) setCancelReasonError('')
+                  }}
+                  aria-invalid={!!cancelReasonError}
+                  required
+                  rows={2}
+                />
+                {cancelReasonError && <span className="hint bad" role="alert">{cancelReasonError}</span>}
               </label>
               <div className="actions full">
                 <button type="submit" className="danger" disabled={statusAction.isPending || !cancelReason.trim()}>{statusAction.isPending ? 'Cancelling...' : 'Cancel ticket'}</button>
@@ -745,7 +779,6 @@ export default function TicketDetailPage() {
           >
             <h2 id="reopen-ticket-title">Reopen ticket</h2>
             <p className="muted small">Add a remark explaining why this ticket is being returned to the employee.</p>
-            {statusError && <div className="banner error" role="alert">{statusError}</div>}
             <label>
               <span className="field-caption">Remark</span>
               <textarea
@@ -819,7 +852,6 @@ export default function TicketDetailPage() {
                   <textarea value={contributionReason} onChange={(event) => setContributionReason(event.target.value)} required rows={2} />
                 </label>
               )}
-              {contributionError && <div className="banner error" role="alert">{contributionError}</div>}
               <div className="actions">
                 <button
                   type="button"

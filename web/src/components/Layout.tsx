@@ -11,6 +11,7 @@ import {
 } from "../lib/availability";
 import Avatar from "./Avatar";
 import TicketNotifications from "./TicketNotifications";
+import { useToast } from "./ToastProvider";
 
 type BreakType = "Lunch" | "Tea";
 
@@ -30,6 +31,7 @@ interface NavItem {
   to: string;
   label: string;
   icon: IconName;
+  tooltip?: string;
   roles?: Role[]; // if set, only these roles see the link
 }
 
@@ -37,17 +39,18 @@ const NAV: NavItem[] = [
   { to: "/", label: "Dashboard", icon: "dashboard" },
   { to: "/sites", label: "Sites", icon: "building" },
   { to: "/devices", label: "SIM Cards", icon: "smartphone" },
-  { to: "/jobs", label: "Jobs", icon: "clipboard-list" },
-  { to: "/tickets", label: "Tickets", icon: "clipboard-list" },
+  { to: "/jobs", label: "Jobs", icon: "jobs" },
+  { to: "/tickets", label: "Tickets", icon: "clipboard-list", tooltip: "Plans, assignments, and ticket reviews" },
   { to: "/notes", label: "My Notes", icon: "note" },
-  { to: "/my-activity", label: "My Activity", icon: "activity" },
+  { to: "/my-activity", label: "My Activity", icon: "activity", tooltip: "Your assigned tickets and completed work" },
   {
     to: "/reports",
     label: "Reports",
     icon: "chart",
+    tooltip: "Project and team performance reports",
     roles: ["team_lead", "admin"],
   },
-  { to: "/logs", label: "Logs", icon: "list", roles: ["team_lead", "admin"] },
+  { to: "/logs", label: "Logs", icon: "list", tooltip: "Recent sign-ins, breaks, and team activity", roles: ["team_lead", "admin"] },
   { to: "/users", label: "Users", icon: "users", roles: ["team_lead", "admin"] },
 ];
 
@@ -61,22 +64,20 @@ const ROLE_LABEL: Record<Role, string> = {
 export default function Layout() {
   const { profile, signOut } = useAuth();
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     document.documentElement.dataset.theme === "dark" ? "dark" : "light",
   );
   const [breakToStart, setBreakToStart] = useState<BreakType | null>(null);
   const [startRemark, setStartRemark] = useState("");
-  const [breakError, setBreakError] = useState("");
   const [busyModalOpen, setBusyModalOpen] = useState(false);
   const [availabilityRemark, setAvailabilityRemark] = useState("");
-  const [availabilityError, setAvailabilityError] = useState("");
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [feedbackError, setFeedbackError] = useState("");
-  const [feedbackNotice, setFeedbackNotice] = useState("");
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const activeBreakQuery = useQuery({
     queryKey: [ACTIVE_BREAK_QUERY, profile?.id],
@@ -151,15 +152,18 @@ export default function Layout() {
       });
       return data as BreakEvent;
     },
-    onSuccess: (event) => {
-      setBreakError("");
+    onSuccess: (event, variables) => {
       setStartRemark("");
       setBreakToStart(null);
+      toast.success(
+        `Your ${variables.breakType.toLowerCase()} break has started successfully.`,
+        { celebration: true },
+      );
       queryClient.setQueryData([ACTIVE_BREAK_QUERY, profile?.id], event);
       void queryClient.invalidateQueries({ queryKey: [ACTIVE_BREAK_QUERY, profile?.id] });
     },
     onError: (error) => {
-      setBreakError(error instanceof Error ? error.message : "Could not start the break.");
+      toast.error(error instanceof Error ? error.message : "Could not start the break.");
       void queryClient.invalidateQueries({ queryKey: [ACTIVE_BREAK_QUERY, profile?.id] });
     },
   });
@@ -189,13 +193,13 @@ export default function Layout() {
       return data as BreakEvent;
     },
     onSuccess: () => {
-      setBreakError("");
+      toast.success("Your break has ended successfully.", { celebration: true });
       queryClient.setQueryData([ACTIVE_BREAK_QUERY, profile?.id], null);
       void queryClient.invalidateQueries({ queryKey: [ACTIVE_BREAK_QUERY, profile?.id] });
     },
-    onError: (error) => {
-      setBreakError(error instanceof Error ? error.message : "Could not end the break.");
-    },
+    onError: (error) => toast.error(
+      error instanceof Error ? error.message : "Could not end the break.",
+    ),
   });
   const updateAvailability = useMutation({
     mutationFn: async ({
@@ -225,15 +229,15 @@ export default function Layout() {
       return data as AvailabilityRecord;
     },
     onSuccess: (row) => {
-      setAvailabilityError("");
       setAvailabilityRemark("");
       setBusyModalOpen(false);
+      toast.success(row.status === "Busy" ? "Availability updated to Busy." : "You are now marked Free.");
       queryClient.setQueryData([AVAILABILITY_QUERY, profile?.id], row);
       void queryClient.invalidateQueries({ queryKey: ["online-now"] });
       void queryClient.invalidateQueries({ queryKey: ["activity-logs"] });
     },
     onError: (error) => {
-      setAvailabilityError(
+      toast.error(
         error instanceof Error ? error.message : "Could not update your availability.",
       );
     },
@@ -271,11 +275,11 @@ export default function Layout() {
       setFeedbackMessage("");
       setFeedbackError("");
       setFeedbackOpen(false);
-      setFeedbackNotice("Thanks, your feedback was sent.");
+      toast.success("Thanks, your feedback was sent successfully.", { celebration: true });
     },
-    onError: (error) => {
-      setFeedbackError(error instanceof Error ? error.message : "Could not send feedback.");
-    },
+    onError: (error) => toast.error(
+      error instanceof Error ? error.message : "Could not send feedback.",
+    ),
   });
 
   useEffect(() => {
@@ -290,7 +294,6 @@ export default function Layout() {
       if (event.key === "Escape" && !updateAvailability.isPending) {
         setBusyModalOpen(false);
         setAvailabilityRemark("");
-        setAvailabilityError("");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -406,7 +409,6 @@ export default function Layout() {
             </svg>
             {theme === "dark" ? "Light mode" : "Dark mode"}
           </button>
-          {feedbackNotice && <span className="hint ok" role="status">{feedbackNotice}</span>}
           <div className="profile-menu-wrap" ref={profileMenuRef}>
             <button
               type="button"
@@ -456,7 +458,6 @@ export default function Layout() {
                 {isAvailabilityBusy ? (
                   <button type="button" role="menuitem" className="profile-menu-action" disabled={updateAvailability.isPending} onClick={() => {
                     setProfileMenuOpen(false);
-                    setAvailabilityError("");
                     updateAvailability.mutate({ status: "Free", remark: null });
                   }}>
                     <span className="profile-action-icon profile-action-icon-green"><Icon name="activity" size={17} /></span>
@@ -465,7 +466,6 @@ export default function Layout() {
                 ) : (
                   <button type="button" role="menuitem" className="profile-menu-action" disabled={availabilityQuery.isLoading || availabilityQuery.isError || updateAvailability.isPending} onClick={() => {
                     setProfileMenuOpen(false);
-                    setAvailabilityError("");
                     setAvailabilityRemark("");
                     setBusyModalOpen(true);
                   }}>
@@ -487,7 +487,6 @@ export default function Layout() {
                   <>
                     <button type="button" role="menuitem" className="profile-menu-action" disabled={activeBreakQuery.isLoading || activeBreakQuery.isError || startBreak.isPending} onClick={() => {
                       setProfileMenuOpen(false);
-                      setBreakError("");
                       setStartRemark("");
                       setBreakToStart("Lunch");
                     }}>
@@ -496,7 +495,6 @@ export default function Layout() {
                     </button>
                     <button type="button" role="menuitem" className="profile-menu-action" disabled={activeBreakQuery.isLoading || activeBreakQuery.isError || startBreak.isPending} onClick={() => {
                       setProfileMenuOpen(false);
-                      setBreakError("");
                       setStartRemark("");
                       setBreakToStart("Tea");
                     }}>
@@ -508,7 +506,6 @@ export default function Layout() {
                 <button type="button" role="menuitem" className="profile-menu-action" onClick={() => {
                   setProfileMenuOpen(false);
                   setFeedbackError("");
-                  setFeedbackNotice("");
                   setFeedbackOpen(true);
                 }}>
                   <span className="profile-action-icon profile-action-icon-blue"><Icon name="message-square" size={17} /></span>
@@ -533,14 +530,8 @@ export default function Layout() {
         </div>
       </header>
 
-      {breakError && !breakToStart && (
-        <div className="break-error" role="alert">{breakError}</div>
-      )}
       {activeBreakQuery.isError && (
         <div className="break-error" role="alert">Could not load your break status.</div>
-      )}
-      {availabilityError && !busyModalOpen && (
-        <div className="break-error" role="alert">{availabilityError}</div>
       )}
       {availabilityQuery.isError && (
         <div className="break-error" role="alert">Could not load your availability status.</div>
@@ -548,7 +539,9 @@ export default function Layout() {
       {breakToStart && (
         <div
           className="modal-backdrop"
-          onMouseDown={(event) => event.target === event.currentTarget && setBreakToStart(null)}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !startBreak.isPending) setBreakToStart(null);
+          }}
         >
           <section className="modal break-confirmation" role="dialog" aria-modal="true" aria-labelledby="break-confirmation-title">
             <h2 id="break-confirmation-title">Start a {breakToStart.toLowerCase()} break?</h2>
@@ -561,16 +554,11 @@ export default function Layout() {
                 rows={4}
                 required
                 value={startRemark}
-                onChange={(event) => {
-                  setStartRemark(event.target.value);
-                  if (event.target.value.trim()) setBreakError("");
-                }}
+                onChange={(event) => setStartRemark(event.target.value)}
                 aria-required="true"
-                aria-invalid={!!breakError}
                 disabled={startBreak.isPending}
               />
             </label>
-            {breakError && <div className="banner error" role="alert">{breakError}</div>}
             <div className="actions">
               <button
                 type="button"
@@ -579,7 +567,6 @@ export default function Layout() {
                 onClick={() => {
                   setBreakToStart(null);
                   setStartRemark("");
-                  setBreakError("");
                 }}
               >
                 Cancel
@@ -619,16 +606,11 @@ export default function Layout() {
                 required
                 placeholder="On a call with..."
                 value={availabilityRemark}
-                onChange={(event) => {
-                  setAvailabilityRemark(event.target.value);
-                  if (event.target.value.trim()) setAvailabilityError("");
-                }}
+                onChange={(event) => setAvailabilityRemark(event.target.value)}
                 aria-required="true"
-                aria-invalid={!!availabilityError}
                 disabled={updateAvailability.isPending}
               />
             </label>
-            {availabilityError && <div className="banner error" role="alert">{availabilityError}</div>}
             <div className="actions">
               <button
                 type="button"
@@ -637,7 +619,6 @@ export default function Layout() {
                 onClick={() => {
                   setBusyModalOpen(false);
                   setAvailabilityRemark("");
-                  setAvailabilityError("");
                 }}
               >
                 Cancel
@@ -725,6 +706,7 @@ export default function Layout() {
               to={n.to}
               end={n.to === "/"}
               className={({ isActive }) => (isActive ? "active" : "")}
+              title={n.tooltip}
             >
               <Icon name={n.icon} size={20} />
               {n.label}

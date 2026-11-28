@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import Icon from './Icon'
+import { useToast } from './ToastProvider'
 
 interface Props {
   profileId: string
@@ -19,6 +20,7 @@ interface TicketNotification {
 
 export default function TicketNotifications({ profileId }: Props) {
   const queryClient = useQueryClient()
+  const toast = useToast()
   const [isOpen, setIsOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const recent = useQuery({
@@ -58,9 +60,11 @@ export default function TicketNotifications({ profileId }: Props) {
       if (error) throw error
     },
     onSuccess: () => {
+      toast.success('Notification marked as read.')
       void queryClient.invalidateQueries({ queryKey: ['ticket-notifications', profileId] })
       void queryClient.invalidateQueries({ queryKey: ['ticket-notification-unread-count', profileId] })
     },
+    onError: (error: Error) => toast.error(error.message),
   })
 
   useEffect(() => {
@@ -115,7 +119,6 @@ export default function TicketNotifications({ profileId }: Props) {
               {!recent.isError && recent.data?.length === 0 && <p className="muted small">No ticket notifications.</p>}
             </div>
           )}
-          {markRead.isError && <p className="banner error" role="alert">{markRead.error.message}</p>}
         </div>
       )}
     </div>

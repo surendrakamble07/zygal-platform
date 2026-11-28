@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useProjects, useProjectTypes, useStates } from '../lib/queries'
 import { coordinatesFromMapLink } from '../lib/site-location'
 import type { Site } from '../lib/types'
+import { useToast } from '../components/ToastProvider'
 
 interface Props {
   site: Site | null // null = adding a new site
@@ -37,6 +38,7 @@ interface ReverseGeocodeResult {
 
 export default function SiteForm({ site, onClose }: Props) {
   const qc = useQueryClient()
+  const toast = useToast()
   const projects = useProjects()
   const types = useProjectTypes()
   const states = useStates()
@@ -146,9 +148,12 @@ export default function SiteForm({ site, onClose }: Props) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['sites'] })
+      toast.success(site ? 'Site details saved.' : 'Your site has been created successfully!', {
+        celebration: !site,
+      })
       onClose()
     },
-    onError: (err) => setError(friendlyError(err)),
+    onError: (err) => toast.error(friendlyError(err)),
   })
 
   function submit(e: FormEvent) {

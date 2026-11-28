@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import {
   useChecklistItems,
@@ -20,10 +20,13 @@ import {
 import type { ChecklistLine, Job, MaterialLine } from "../lib/job-types";
 import { useAuth } from "../auth/auth-context";
 import Icon from "../components/Icon";
+import PageHeader from "../components/PageHeader";
 import StatusBadge from "../components/StatusBadge";
 import { TableEmptyState, TableSkeleton } from "../components/TableStates";
 import JobTestingFields from "../components/JobTestingFields";
 import JobForm from "./JobForm";
+import { resolveDetailNavigationState } from "../lib/route-context";
+import { useToast } from "../components/ToastProvider";
 
 function useJob(jobId: string | undefined) {
   return useQuery({
@@ -84,7 +87,9 @@ function useNames(job: Job | undefined) {
 export default function JobDetail() {
   const { jobId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
+  const toast = useToast();
   const { profile } = useAuth();
   const job = useJob(jobId);
   const names = useNames(job.data);
@@ -97,13 +102,18 @@ export default function JobDetail() {
   const materialProblems = useMaterialProblems();
 
   const [editing, setEditing] = useState(false);
-  const [statusError, setStatusError] = useState("");
   const [testingDraft, setTestingDraft] = useState<{
     jobId: string;
     values: JobTestingValues;
   } | null>(null);
-  const [testingError, setTestingError] = useState("");
-  const [testingSaved, setTestingSaved] = useState(false);
+  const backNavigation = resolveDetailNavigationState(
+    location.state,
+    "/jobs",
+    (pathname) => pathname === "/jobs" || pathname.startsWith("/sites/"),
+  );
+  const backLabel = backNavigation.returnTo.pathname.startsWith("/sites/")
+    ? "Back to Site"
+    : "Back to Jobs";
 
   const checklist = useQuery({
     queryKey: ["job-checklist", jobId],
@@ -169,13 +179,11 @@ export default function JobDetail() {
       if (error) throw error;
     },
     onSuccess: () => {
-      setTestingError("");
-      setTestingSaved(true);
+      toast.success("Job testing details saved.");
       void qc.invalidateQueries({ queryKey: ["job-testing-details", jobId] });
     },
     onError: (err) => {
-      setTestingSaved(false);
-      setTestingError(friendlyJobError(err));
+      toast.error(friendlyJobError(err));
     },
   });
 
@@ -196,11 +204,13 @@ export default function JobDetail() {
         .eq("id", jobId);
       if (error) throw error;
     },
-    onSuccess: () => {
-      setStatusError("");
+    onSuccess: (_data, patch) => {
+      toast.success(
+        patch.handover_status ? "Handover status updated." : "Final status updated.",
+      );
       invalidateJob();
     },
-    onError: (err) => setStatusError(friendlyJobError(err)),
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   const addChecklist = useMutation({
@@ -217,8 +227,11 @@ export default function JobDetail() {
       });
       if (error) throw error;
     },
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ["job-checklist", jobId] }),
+    onSuccess: () => {
+      toast.success("Checklist entry added.");
+      void qc.invalidateQueries({ queryKey: ["job-checklist", jobId] });
+    },
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   const updateChecklistResult = useMutation({
@@ -231,6 +244,7 @@ export default function JobDetail() {
     },
     onSuccess: () =>
       void qc.invalidateQueries({ queryKey: ["job-checklist", jobId] }),
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   const deleteChecklist = useMutation({
@@ -241,8 +255,11 @@ export default function JobDetail() {
         .eq("id", id);
       if (error) throw error;
     },
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ["job-checklist", jobId] }),
+    onSuccess: () => {
+      toast.success("Checklist entry removed.");
+      void qc.invalidateQueries({ queryKey: ["job-checklist", jobId] });
+    },
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   const addMaterial = useMutation({
@@ -262,9 +279,11 @@ export default function JobDetail() {
       if (error) throw error;
     },
     onSuccess: () => {
+      toast.success("Material issue added.");
       void qc.invalidateQueries({ queryKey: ["job-materials", jobId] });
       invalidateJob();
     },
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   const resolveMaterial = useMutation({
@@ -276,9 +295,11 @@ export default function JobDetail() {
       if (error) throw error;
     },
     onSuccess: () => {
+      toast.success("Material issue marked as resolved.");
       void qc.invalidateQueries({ queryKey: ["job-materials", jobId] });
       invalidateJob();
     },
+    onError: (err) => toast.error(friendlyJobError(err)),
   });
 
   if (job.isLoading) {
@@ -296,8 +317,8 @@ export default function JobDetail() {
         <div className="empty-state">
           <Icon name="empty" className="empty-state-icon" />
           <strong>Job not found</strong>
-          <Link to="/jobs" className="link">
-            Back to jobs
+          <Link to={backNavigation.returnTo} state={backNavigation.context} className="link">
+            {backLabel}
           </Link>
         </div>
       </section>
@@ -308,18 +329,24 @@ export default function JobDetail() {
   return (
     <>
       <section className="card">
-        <div className="head-row">
-          <div>
-            <Link to="/jobs" className="link">
-              ← Back to Jobs
-            </Link>
-            <h2>Job #{j.job_no}</h2>
-          </div>
-          <button className="secondary" onClick={() => setEditing(true)}>
-            <Icon name="edit" size={16} />
-            Edit details
-          </button>
-        </div>
+        <PageHeader
+          title={`Job #${j.job_no}`}
+          description="Work details and progress for this service job."
+          breadcrumbs={[
+            {
+              label: backLabel.replace(/^Back to /, ''),
+              to: backNavigation.returnTo,
+              state: backNavigation.context,
+            },
+            { label: `Job #${j.job_no}` },
+          ]}
+          actions={
+            <button type="button" className="secondary" onClick={() => setEditing(true)}>
+              <Icon name="edit" size={16} />
+              Edit details
+            </button>
+          }
+        />
 
         <div className="detail-grid">
           <div>
@@ -415,7 +442,6 @@ export default function JobDetail() {
             )}
           </label>
         </div>
-        {statusError && <div className="banner error">{statusError}</div>}
       </section>
 
       <section className="card">
@@ -452,6 +478,7 @@ export default function JobDetail() {
                   <td>
                     <select
                       value={c.result}
+                      disabled={updateChecklistResult.isPending}
                       onChange={(e) =>
                         updateChecklistResult.mutate({
                           id: c.id,
@@ -468,7 +495,9 @@ export default function JobDetail() {
                   </td>
                   <td>
                     <button
+                      type="button"
                       className="link"
+                      disabled={deleteChecklist.isPending}
                       onClick={() => deleteChecklist.mutate(c.id)}
                     >
                       Remove
@@ -500,8 +529,6 @@ export default function JobDetail() {
               className="job-entry-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                setTestingError("");
-                setTestingSaved(false);
                 saveTesting.mutate();
               }}
             >
@@ -512,19 +539,8 @@ export default function JobDetail() {
                     jobId: jobId ?? "",
                     values: { ...testingValues, ...patch },
                   });
-                  setTestingSaved(false);
                 }}
               />
-              {testingError && (
-                <div className="banner error" role="alert">
-                  {testingError}
-                </div>
-              )}
-              {testingSaved && (
-                <div className="hint ok" role="status">
-                  Testing details saved.
-                </div>
-              )}
               <div className="actions">
                 <button type="submit" disabled={saveTesting.isPending}>
                   {saveTesting.isPending ? "Saving..." : "Save testing details"}
@@ -578,7 +594,9 @@ export default function JobDetail() {
                   <td>
                     {m.status === "Pending" && (
                       <button
+                        type="button"
                         className="link"
+                        disabled={resolveMaterial.isPending}
                         onClick={() => resolveMaterial.mutate(m.id)}
                       >
                         Mark resolved

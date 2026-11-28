@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useProjects, useProjectTypes, useStates } from '../lib/queries'
 import { useAuth } from '../auth/auth-context'
 import type { Site } from '../lib/types'
 import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from '../components/TestDataControls'
 import Pagination from '../components/Pagination'
@@ -21,7 +22,9 @@ import {
   resolveSiteImportState,
 } from '../lib/import/resolveSiteImportState.ts'
 import { STATE_ALIASES } from '../lib/import/stateAliases.ts'
+import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from '../lib/route-context'
 import SiteForm from './SiteForm'
+import { useToast } from '../components/ToastProvider'
 
 const PAGE_SIZE = 25
 const MAX_UPLOAD_BYTES = 55 * 1024 * 1024
@@ -39,6 +42,29 @@ interface SiteImportPreviewData {
   rows: SiteImportRow[]
   issues: SiteImportIssue[]
   result: SiteImportResult | null
+}
+
+interface SiteListContext {
+  page: number
+  searchInput: string
+  search: string
+  projectId: string
+  stateName: string
+  status: string
+  dummyFilter: DummyFilter
+}
+
+function isSiteListContext(value: unknown): value is SiteListContext {
+  if (!isRecord(value)) return false
+  return typeof value.page === 'number'
+    && Number.isInteger(value.page)
+    && value.page >= 0
+    && typeof value.searchInput === 'string'
+    && typeof value.search === 'string'
+    && typeof value.projectId === 'string'
+    && typeof value.stateName === 'string'
+    && typeof value.status === 'string'
+    && (value.dummyFilter === 'real' || value.dummyFilter === 'test' || value.dummyFilter === 'all')
 }
 
 function getImportErrorCode(error: unknown): string | null {
@@ -89,19 +115,22 @@ async function fetchExistingSiteKeys(projectIds: string[]): Promise<Set<string>>
 export default function SitesPage() {
   const { profile } = useAuth()
   const queryClient = useQueryClient()
+  const toast = useToast()
+  const location = useLocation()
+  const restoredContext = readPageContext(location.state, 'sites', isSiteListContext)
   const projects = useProjects()
   const types = useProjectTypes()
   const states = useStates()
   const isAdmin = profile?.role === 'admin'
 
-  const [page, setPage] = useState(0)
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [projectId, setProjectId] = useState('')
-  const [stateName, setStateName] = useState('')
-  const [status, setStatus] = useState('')
-  const [dummyFilter, setDummyFilter] = useState<DummyFilter>('real')
-  const [actionError, setActionError] = useState('')
+  const [page, setPage] = useState(() => restoredContext?.page ?? 0)
+  const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? '')
+  const [search, setSearch] = useState(() => restoredContext?.search ?? '')
+  const [projectId, setProjectId] = useState(() => restoredContext?.projectId ?? '')
+  const [stateName, setStateName] = useState(() => restoredContext?.stateName ?? '')
+  const [status, setStatus] = useState(() => restoredContext?.status ?? '')
+  const [dummyFilter, setDummyFilter] = useState<DummyFilter>(() => restoredContext?.dummyFilter ?? 'real')
+  const previousSearchInput = useRef(searchInput)
   const [editing, setEditing] = useState<Site | null>(null)
   const [adding, setAdding] = useState(false)
   const [preparingPreview, setPreparingPreview] = useState(false)
@@ -111,17 +140,26 @@ export default function SitesPage() {
   const siteUploadInput = useRef<HTMLInputElement>(null)
   const siteImportInProgress = useRef(false)
   const importCompleted = Boolean(siteImportPreview?.result)
+  const siteListContext = createPageContext('sites', {
+    page,
+    searchInput,
+    search,
+    projectId,
+    stateName,
+    status,
+    dummyFilter,
+  })
 
   const toggleTestData = useMutation({
     mutationFn: async ({ id, is_dummy }: { id: string; is_dummy: boolean }) => {
       const { error } = await supabase.from('sites').update({ is_dummy }).eq('id', id)
       if (error) throw error
     },
-    onSuccess: () => {
-      setActionError('')
+    onSuccess: (_data, variables) => {
+      toast.success(variables.is_dummy ? 'Site marked as test data.' : 'Site removed from test data.')
       void queryClient.invalidateQueries({ queryKey: ['sites'] })
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
 
   async function downloadSiteTemplate() {
@@ -449,6 +487,14 @@ export default function SitesPage() {
           : current,
       )
 
+      if (inserted > 0) {
+        if (failed > 0) {
+          toast.error(`${inserted} site(s) imported; ${failed} could not be imported. Review the row details.`)
+        } else {
+          toast.success(`${inserted} site(s) imported.`)
+        }
+      }
+
       if (candidatesToInsert.length > 0 || lateDuplicateRows.length > 0) {
         try {
           await Promise.all([
@@ -476,6 +522,8 @@ export default function SitesPage() {
   }
 
   useEffect(() => {
+    if (previousSearchInput.current === searchInput) return
+    previousSearchInput.current = searchInput
     const t = window.setTimeout(() => {
       setSearch(searchInput.trim())
       setPage(0)
@@ -516,39 +564,42 @@ export default function SitesPage() {
   return (
     <>
       <section className="card">
-        <div className="head-row">
-          <h2>Sites</h2>
-          <div className="actions">
-            {isAdmin && (
-              <>
-                <input
-                  ref={siteUploadInput}
-                  type="file"
-                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  hidden
-                  disabled={preparingPreview || importingSites || importCompleted}
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0]
-                    event.currentTarget.value = ''
-                    if (file) void previewSiteFile(file)
-                  }}
-                />
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={preparingPreview || importingSites || importCompleted}
-                  onClick={() => siteUploadInput.current?.click()}
-                >
-                  {preparingPreview ? 'Preparing preview...' : 'Preview sites (Excel)'}
-                </button>
-                <button type="button" className="link" disabled={preparingPreview || importingSites} onClick={() => void downloadSiteTemplate()}>
-                  Download template
-                </button>
-              </>
-            )}
-            <button onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add site</button>
-          </div>
-        </div>
+        <PageHeader
+          title="Sites"
+          description="Manage sites and their project details."
+          actions={
+            <>
+              {isAdmin && (
+                <>
+                  <input
+                    ref={siteUploadInput}
+                    type="file"
+                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    hidden
+                    disabled={preparingPreview || importingSites || importCompleted}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0]
+                      event.currentTarget.value = ''
+                      if (file) void previewSiteFile(file)
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={preparingPreview || importingSites || importCompleted}
+                    onClick={() => siteUploadInput.current?.click()}
+                  >
+                    {preparingPreview ? 'Preparing preview...' : 'Preview sites (Excel)'}
+                  </button>
+                  <button type="button" className="link" disabled={preparingPreview || importingSites} onClick={() => void downloadSiteTemplate()}>
+                    Download template
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add site</button>
+            </>
+          }
+        />
 
         {uploadError && <div className="banner error" role="alert">{uploadError}</div>}
 
@@ -609,7 +660,6 @@ export default function SitesPage() {
           )}
         </div>
 
-        {actionError && <div className="banner error" role="alert">{actionError}</div>}
         {sites.isError && <div className="banner error">Could not load sites. Please refresh and try again.</div>}
 
         <div className="table-wrap">
@@ -637,7 +687,15 @@ export default function SitesPage() {
               )}
               {rows.map((s) => (
                 <tr key={s.id}>
-                  <td><Link to={`/sites/${s.id}`}>{s.branch_code}</Link>{s.is_dummy && <TestDataBadge />}</td>
+                  <td>
+                    <Link
+                      to={`/sites/${s.id}`}
+                      state={createDetailNavigationState(location, siteListContext)}
+                    >
+                      {s.branch_code}
+                    </Link>
+                    {s.is_dummy && <TestDataBadge />}
+                  </td>
                   <td>{s.branch_name ?? '-'}</td>
                   <td>{projectName.get(s.project_id) ?? '-'}</td>
                   <td>{s.project_type_id ? typeName.get(s.project_type_id) ?? '-' : '-'}</td>

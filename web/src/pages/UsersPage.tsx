@@ -5,6 +5,7 @@ import { useAuth } from '../auth/auth-context'
 import { callProvision } from '../lib/user-queries'
 import type { EmployeeRow, Role } from '../lib/user-types'
 import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import StatusBadge from '../components/StatusBadge'
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from '../components/TestDataControls'
@@ -13,6 +14,7 @@ import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import UserForm from './UserForm'
 import AvailabilityIndicator from '../components/AvailabilityIndicator'
 import type { AvailabilityValue } from '../lib/availability'
+import { useToast } from '../components/ToastProvider'
 
 const PAGE_SIZE = 25
 const LIVE_REFRESH_MS = 20_000
@@ -148,6 +150,7 @@ export default function UsersPage() {
   const { profile } = useAuth()
   const isAdmin = profile?.role === 'admin'
   const qc = useQueryClient()
+  const toast = useToast()
 
   const [page, setPage] = useState(0)
   const [searchInput, setSearchInput] = useState('')
@@ -157,7 +160,6 @@ export default function UsersPage() {
   const [dummyFilter, setDummyFilter] = useState<DummyFilter>('real')
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<EmployeeRow | null>(null)
-  const [actionError, setActionError] = useState('')
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -235,11 +237,11 @@ export default function UsersPage() {
 
   const toggleActive = useMutation({
     mutationFn: (vars: { user_id: string; is_active: boolean }) => callProvision({ action: 'set_active', ...vars }),
-    onSuccess: () => {
-      setActionError('')
+    onSuccess: (_data, variables) => {
+      toast.success(variables.is_active ? 'Employee activated.' : 'Employee deactivated.')
       void qc.invalidateQueries({ queryKey: ['employees'] })
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => toast.error(err.message),
   })
 
   const toggleTestData = useMutation({
@@ -247,36 +249,32 @@ export default function UsersPage() {
       const { error } = await supabase.from('profiles').update({ is_dummy }).eq('id', id)
       if (error) throw error
     },
-    onSuccess: () => {
-      setActionError('')
+    onSuccess: (_data, variables) => {
+      toast.success(variables.is_dummy ? 'Employee marked as test data.' : 'Employee removed from test data.')
       void qc.invalidateQueries({ queryKey: ['employees'] })
       void qc.invalidateQueries({ queryKey: ['active-employee-count'] })
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
 
   const rows = employees.data?.rows ?? []
   const total = employees.data?.total ?? 0
   return (
     <>
+      <PageHeader
+        title="Users"
+        description={activeEmployeeCount.isError
+          ? <span className="hint bad" role="alert">Could not load active employee count.</span>
+          : activeEmployeeCount.isLoading
+            ? 'Loading active users...'
+            : `${activeEmployeeCount.data ?? 0} active users`}
+        actions={isAdmin && (
+          <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add employee</button>
+        )}
+      />
       <OnlineNow />
 
       <section className="card">
-        <div className="head-row">
-          <div>
-            <h2>Users</h2>
-            {activeEmployeeCount.isError ? (
-              <span className="hint bad" role="alert">Could not load active employee count.</span>
-            ) : (
-              <span className="muted small">
-                {activeEmployeeCount.isLoading
-                  ? 'Loading active users...'
-                  : `${activeEmployeeCount.data ?? 0} active users`}
-              </span>
-            )}
-          </div>
-          {isAdmin && <button onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add employee</button>}
-        </div>
         <p className="muted small">
           New employees sign in with their office email and a one-time code sent by email. There is no
           password to set here.
@@ -313,7 +311,6 @@ export default function UsersPage() {
         </div>
 
         {employees.isError && <div className="banner error">Could not load employees. Please refresh and try again.</div>}
-        {actionError && <div className="banner error">{actionError}</div>}
 
         <div className="table-wrap">
           <table>

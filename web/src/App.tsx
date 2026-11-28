@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth, type Role } from './auth/auth-context'
 import Layout from './components/Layout'
+import { ToastProvider } from './components/ToastProvider'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import SitesPage from './pages/SitesPage'
@@ -70,54 +71,56 @@ export default function App() {
   return (
     <AuthProvider>
       {/* HashRouter works on GitHub Pages without server settings */}
-      <HashRouter>
-        <Routes>
-          <Route path="/login" element={<LoginGate />} />
-          <Route
-            element={
-              <Protected>
-                <Layout />
-              </Protected>
-            }
-          >
-            <Route index element={<DashboardHome />} />
-            <Route path="sites" element={<SitesPage />} />
-            <Route path="sites/:siteId" element={<SiteDetail />} />
-            <Route path="devices" element={<DevicesPage />} />
-            <Route path="jobs" element={<JobsPage />} />
-            <Route path="jobs/:jobId" element={<JobDetail />} />
-            <Route path="tickets" element={<TicketsPage />} />
-            <Route path="tickets/:ticketId" element={<TicketDetailPage />} />
-            <Route path="notes" element={<NotesPage />} />
-            <Route path="my-activity" element={<MyActivityPage />} />
+      <ToastProvider>
+        <HashRouter>
+          <Routes>
+            <Route path="/login" element={<LoginGate />} />
             <Route
-              path="reports"
               element={
-                <RoleGate roles={['team_lead', 'admin']}>
-                  <ReportsPage />
-                </RoleGate>
+                <Protected>
+                  <Layout />
+                </Protected>
               }
-            />
-            <Route
-              path="logs"
-              element={
-                <RoleGate roles={['team_lead', 'admin']}>
-                  <LogsPage />
-                </RoleGate>
-              }
-            />
-            <Route
-              path="users"
-              element={
-                <RoleGate roles={['team_lead', 'admin']}>
-                  <UsersPage />
-                </RoleGate>
-              }
-            />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </HashRouter>
+            >
+              <Route index element={<DashboardHome />} />
+              <Route path="sites" element={<SitesPage />} />
+              <Route path="sites/:siteId" element={<SiteDetail />} />
+              <Route path="devices" element={<DevicesPage />} />
+              <Route path="jobs" element={<JobsPage />} />
+              <Route path="jobs/:jobId" element={<JobDetail />} />
+              <Route path="tickets" element={<TicketsPage />} />
+              <Route path="tickets/:ticketId" element={<TicketDetailPage />} />
+              <Route path="notes" element={<NotesPage />} />
+              <Route path="my-activity" element={<MyActivityPage />} />
+              <Route
+                path="reports"
+                element={
+                  <RoleGate roles={['team_lead', 'admin']}>
+                    <ReportsPage />
+                  </RoleGate>
+                }
+              />
+              <Route
+                path="logs"
+                element={
+                  <RoleGate roles={['team_lead', 'admin']}>
+                    <LogsPage />
+                  </RoleGate>
+                }
+              />
+              <Route
+                path="users"
+                element={
+                  <RoleGate roles={['team_lead', 'admin']}>
+                    <UsersPage />
+                  </RoleGate>
+                }
+              />
+            </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </HashRouter>
+      </ToastProvider>
     </AuthProvider>
   )
 }

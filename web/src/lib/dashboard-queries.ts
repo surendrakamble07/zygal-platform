@@ -180,9 +180,23 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .limit(8),
         ])
 
-      if (activeEmployees.error) throw activeEmployees.error
-      if (loggedInSessions.error) throw loggedInSessions.error
-      if (statusBreakdown.error) throw statusBreakdown.error
+      const failedResult = [
+        sitesTotal,
+        sitesActive,
+        activeEmployees,
+        loggedInSessions,
+        jobsToday,
+        completedToday,
+        liveToday,
+        pendingToday,
+        jobsThisMonth,
+        pendingHandover,
+        pendingMaterial,
+        completed,
+        statusBreakdown,
+        recent,
+      ].find((result) => result.error)
+      if (failedResult?.error) throw failedResult.error
 
       const byFinalStatusMap = new Map<string, number>()
       for (const r of statusBreakdown.data ?? []) {

@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useProjects, useProjectTypes } from '../lib/queries'
 import type { Site } from '../lib/types'
 import Avatar from '../components/Avatar'
+import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
+import { createDetailNavigationState, resolveDetailNavigationState } from '../lib/route-context'
 import SiteForm from './SiteForm'
 
 interface SiteJob {
@@ -63,6 +65,7 @@ function useSiteJobs(siteId: string | undefined) {
 
 export default function SiteDetail() {
   const { siteId } = useParams()
+  const location = useLocation()
   const qc = useQueryClient()
   const site = useSite(siteId)
   const jobs = useSiteJobs(siteId)
@@ -70,6 +73,12 @@ export default function SiteDetail() {
   const types = useProjectTypes()
 
   const [editingSite, setEditingSite] = useState(false)
+  const backNavigation = resolveDetailNavigationState(
+    location.state,
+    '/sites',
+    (pathname) => pathname === '/sites' || pathname === '/devices',
+  )
+  const backLabel = backNavigation.returnTo.pathname === '/devices' ? 'Back to SIM Cards' : 'Back to Sites'
 
   if (site.isLoading) {
     return (
@@ -80,7 +89,14 @@ export default function SiteDetail() {
       </section>
     )
   }
-  if (site.isError || !site.data) return <p className="muted">Site not found.</p>
+  if (site.isError || !site.data) {
+    return (
+      <section className="card">
+        <Link to={backNavigation.returnTo} state={backNavigation.context} className="link">← {backLabel}</Link>
+        <p className="muted">Site not found.</p>
+      </section>
+    )
+  }
   const s = site.data
 
   const projectName = (projects.data ?? []).find((p) => p.id === s.project_id)?.name ?? '-'
@@ -91,13 +107,20 @@ export default function SiteDetail() {
   return (
     <>
       <section className="card">
-        <div className="head-row">
-          <div>
-            <Link to="/sites" className="link">← Back to Sites</Link>
-            <h2>{s.branch_code}{s.branch_name ? ` — ${s.branch_name}` : ''}</h2>
-          </div>
-          <button className="secondary" onClick={() => setEditingSite(true)}>Edit site</button>
-        </div>
+        <PageHeader
+          title={`${s.branch_code}${s.branch_name ? ` — ${s.branch_name}` : ''}`}
+          description={typeName !== '-' ? `${typeName} site details.` : 'Site information and job history.'}
+          breadcrumbs={[
+            {
+              label: backLabel.replace(/^Back to /, ''),
+              to: backNavigation.returnTo,
+              state: backNavigation.context,
+            },
+            ...(projectName !== '-' ? [{ label: projectName }] : []),
+            { label: `${s.branch_code}${s.branch_name ? ` — ${s.branch_name}` : ''}` },
+          ]}
+          actions={<button type="button" className="secondary" onClick={() => setEditingSite(true)}>Edit site</button>}
+        />
 
         <div className="detail-grid">
           <div><span className="muted small">Project</span><div>{projectName}</div></div>
@@ -127,7 +150,14 @@ export default function SiteDetail() {
               )}
               {(jobs.data ?? []).map((j) => (
                 <tr key={j.id}>
-                  <td><Link to={`/jobs/${j.id}`}>#{j.job_no}</Link></td>
+                  <td>
+                    <Link
+                      to={`/jobs/${j.id}`}
+                      state={createDetailNavigationState(location, location.state)}
+                    >
+                      #{j.job_no}
+                    </Link>
+                  </td>
                   <td>{j.job_date}</td>
                   <td>{j.call_type}</td>
                   <td>{j.engineer_name

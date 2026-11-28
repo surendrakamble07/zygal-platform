@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
 import Avatar from '../components/Avatar'
 import StatusBadge from '../components/StatusBadge'
@@ -412,13 +413,11 @@ export default function LogsPage() {
 
   return (
     <section className="card">
-      <div className="head-row">
-        <div>
-          <h2>Activity logs</h2>
-          <p className="muted small">Recent account, data, and job status activity. Availability shows each user's latest update.</p>
-        </div>
-        <span className="muted small">{filtered.length} activities</span>
-      </div>
+      <PageHeader
+        title="Activity logs"
+        description="Recent account, data, and job status activity. Availability shows each user's latest update."
+        actions={<span className="muted small">{filtered.length} activities</span>}
+      />
 
       <div className="filters">
         <label className="date-field">

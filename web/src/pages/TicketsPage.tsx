@@ -1,11 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import Pagination from '../components/Pagination'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
+import PageHeader from '../components/PageHeader'
+import StatusBadge from '../components/StatusBadge'
 import { useAuth } from '../auth/auth-context'
 import { supabase } from '../lib/supabase'
 import { insertTicketNotifications, invalidateTicketNotificationQueries } from '../lib/ticket-notifications'
+import { useToast } from '../components/ToastProvider'
+import { handleTabListKeyDown } from '../lib/tablist'
+import {
+  createDetailNavigationState,
+  createPageContext,
+  isRecord,
+  readPageContext,
+} from '../lib/route-context'
 
 interface TicketProject {
   id: string
@@ -34,25 +44,52 @@ interface TicketEmployee {
   full_name: string
 }
 
+interface TicketListContext {
+  projectId: string
+  activeTab: 'plans' | 'tickets'
+  planType: 'Daily' | 'Weekly'
+  planDate: string
+  selectedSites: string[]
+  siteSearchInput: string
+  siteSearch: string
+  sitePage: number
+}
+
+function isTicketListContext(value: unknown): value is TicketListContext {
+  if (!isRecord(value)) return false
+  return typeof value.projectId === 'string'
+    && (value.activeTab === 'plans' || value.activeTab === 'tickets')
+    && (value.planType === 'Daily' || value.planType === 'Weekly')
+    && typeof value.planDate === 'string'
+    && Array.isArray(value.selectedSites)
+    && value.selectedSites.every((siteId) => typeof siteId === 'string')
+    && typeof value.siteSearchInput === 'string'
+    && typeof value.siteSearch === 'string'
+    && typeof value.sitePage === 'number'
+    && Number.isInteger(value.sitePage)
+    && value.sitePage >= 0
+}
+
 const SITE_PAGE_SIZE = 50
 
 export default function TicketsPage() {
   const { profile } = useAuth()
   const queryClient = useQueryClient()
-  const [projectId, setProjectId] = useState('')
-  const [activeTab, setActiveTab] = useState<'plans' | 'tickets'>('plans')
-  const [planType, setPlanType] = useState<'Daily' | 'Weekly'>('Daily')
-  const [planDate, setPlanDate] = useState('')
-  const [selectedSites, setSelectedSites] = useState<string[]>([])
-  const [siteSearchInput, setSiteSearchInput] = useState('')
-  const [siteSearch, setSiteSearch] = useState('')
-  const [sitePage, setSitePage] = useState(0)
-  const [generationError, setGenerationError] = useState('')
-  const [generationNotice, setGenerationNotice] = useState('')
+  const location = useLocation()
+  const toast = useToast()
+  const restoredContext = readPageContext(location.state, 'tickets', isTicketListContext)
+  const [projectId, setProjectId] = useState(() => restoredContext?.projectId ?? '')
+  const [activeTab, setActiveTab] = useState<'plans' | 'tickets'>(() => restoredContext?.activeTab ?? 'plans')
+  const [planType, setPlanType] = useState<'Daily' | 'Weekly'>(() => restoredContext?.planType ?? 'Daily')
+  const [planDate, setPlanDate] = useState(() => restoredContext?.planDate ?? '')
+  const [selectedSites, setSelectedSites] = useState<string[]>(() => restoredContext?.selectedSites ?? [])
+  const [siteSearchInput, setSiteSearchInput] = useState(() => restoredContext?.siteSearchInput ?? '')
+  const [siteSearch, setSiteSearch] = useState(() => restoredContext?.siteSearch ?? '')
+  const [sitePage, setSitePage] = useState(() => restoredContext?.sitePage ?? 0)
+  const previousSiteSearchInput = useRef(siteSearchInput)
+  const [activeTicketConfirmationOpen, setActiveTicketConfirmationOpen] = useState(false)
   const [selectedTicketId, setSelectedTicketId] = useState('')
   const [selectedAssignee, setSelectedAssignee] = useState('')
-  const [assignmentError, setAssignmentError] = useState('')
-  const [notificationError, setNotificationError] = useState('')
   const allProjects = useQuery({
     queryKey: ['ticket-projects-admin'],
     enabled: profile?.role === 'admin',
@@ -195,6 +232,8 @@ export default function TicketsPage() {
     : authorizedProjects.error
   const selectedProject = projects.find((project) => project.id === projectId)
   useEffect(() => {
+    if (previousSiteSearchInput.current === siteSearchInput) return
+    previousSiteSearchInput.current = siteSearchInput
     const timer = window.setTimeout(() => {
       setSiteSearch(siteSearchInput.trim())
       setSitePage(0)
@@ -202,6 +241,16 @@ export default function TicketsPage() {
     return () => window.clearTimeout(timer)
   }, [siteSearchInput])
   const selectedTicket = projectTickets.data?.find((ticket) => ticket.id === selectedTicketId)
+  const ticketListContext = createPageContext('tickets', {
+    projectId,
+    activeTab,
+    planType,
+    planDate,
+    selectedSites,
+    siteSearchInput,
+    siteSearch,
+    sitePage,
+  })
   const assignTicket = useMutation({
     mutationFn: async () => {
       if (!selectedTicket || !selectedAssignee) throw new Error('Choose an employee.')
@@ -212,8 +261,7 @@ export default function TicketsPage() {
       if (error) throw error
     },
     onSuccess: () => {
-      setAssignmentError('')
-      setNotificationError('')
+      toast.success('Ticket assigned successfully!', { celebration: true })
       const ticket = selectedTicket
       const recipientId = selectedAssignee
       setSelectedTicketId('')
@@ -226,25 +274,25 @@ export default function TicketsPage() {
           `You have been assigned the ticket for ${ticket.site_name}.`,
           [recipientId],
         ).then(() => invalidateTicketNotificationQueries(queryClient, [recipientId]))
-          .catch((error: Error) => setNotificationError(`Assignment succeeded, but the notification could not be sent: ${error.message}`))
+          .catch((error: Error) => toast.error(`Assignment succeeded, but the notification could not be sent: ${error.message}`))
       }
     },
-    onError: (error: Error) => setAssignmentError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
   const generateTickets = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (skipActiveTicketCheck: boolean) => {
       if (!projectId) throw new Error('Choose a project.')
       if (!planDate) throw new Error('Choose a plan date.')
       if (selectedSites.length === 0) throw new Error('Select at least one site.')
 
-      let foundActiveTicket = false
-      for (const siteId of selectedSites) {
-        const { data, error } = await supabase.rpc('site_has_active_ticket', { p_site_id: siteId })
-        if (error) throw error
-        if (data) foundActiveTicket = true
-      }
-      if (foundActiveTicket && !window.confirm('An active ticket already exists for this site. Continue anyway?')) {
-        return { cancelled: true, count: 0 }
+      if (!skipActiveTicketCheck) {
+        let foundActiveTicket = false
+        for (const siteId of selectedSites) {
+          const { data, error } = await supabase.rpc('site_has_active_ticket', { p_site_id: siteId })
+          if (error) throw error
+          if (data) foundActiveTicket = true
+        }
+        if (foundActiveTicket) return { requiresConfirmation: true, count: 0 }
       }
 
       const { data: plan, error: planError } = await supabase
@@ -263,58 +311,67 @@ export default function TicketsPage() {
           site_id,
         })))
       if (ticketsError) throw ticketsError
-      return { cancelled: false, count: selectedSites.length }
+      return { requiresConfirmation: false, count: selectedSites.length }
     },
     onSuccess: (result) => {
-      setGenerationError('')
-      if (result.cancelled) {
-        setGenerationNotice('')
+      if (result.requiresConfirmation) {
+        setActiveTicketConfirmationOpen(true)
         return
       }
-      setGenerationNotice(`Created ${result.count} ticket${result.count === 1 ? '' : 's'}.`)
+      setActiveTicketConfirmationOpen(false)
+      toast.success(`Created ${result.count} ticket${result.count === 1 ? '' : 's'}.`, {
+        celebration: true,
+      })
       setSelectedSites([])
       void queryClient.invalidateQueries({ queryKey: ['project-tickets', projectId] })
       void queryClient.invalidateQueries({ queryKey: ['project-plans', projectId] })
     },
     onError: (error: Error) => {
-      setGenerationNotice('')
-      setGenerationError(error.message)
+      toast.error(error.message)
     },
   })
+
+  useEffect(() => {
+    if (!activeTicketConfirmationOpen || generateTickets.isPending) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActiveTicketConfirmationOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTicketConfirmationOpen, generateTickets.isPending])
 
   return (
     <div className="tickets-page">
       <section className="card">
-        <div className="head-row">
-          <div>
-            <h1>Tickets</h1>
-            <p className="muted small">Plans and ticket work are scoped to the selected project.</p>
-          </div>
-          <label>
-            <span className="field-caption">Project</span>
-            <select
-              value={projectId}
-              onChange={(event) => {
-                setProjectId(event.target.value)
-                setSelectedSites([])
-                setSiteSearchInput('')
-                setSiteSearch('')
-                setSitePage(0)
-                setSelectedTicketId('')
-                setGenerationError('')
-                setGenerationNotice('')
-              }}
-              disabled={projectsLoading || !!projectsError || projects.length === 0}
-            >
-              <option value="">
-                {projectsLoading ? 'Loading projects...' : 'Choose a project'}
-              </option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>{project.name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <PageHeader
+          title="Tickets"
+          description="Plans and ticket work are scoped to the selected project."
+          actions={
+            <label>
+              <span className="field-caption">Project</span>
+              <select
+                value={projectId}
+                onChange={(event) => {
+                  setProjectId(event.target.value)
+                  setSelectedSites([])
+                  setSiteSearchInput('')
+                  setSiteSearch('')
+                  setSitePage(0)
+                  setSelectedTicketId('')
+                  setActiveTicketConfirmationOpen(false)
+                }}
+                disabled={projectsLoading || !!projectsError || projects.length === 0}
+              >
+                <option value="">
+                  {projectsLoading ? 'Loading projects...' : 'Choose a project'}
+                </option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            </label>
+          }
+        />
         {projectsError && (
           <div className="banner error" role="alert">
             Could not load projects: {projectsError.message}
@@ -328,12 +385,37 @@ export default function TicketsPage() {
       {selectedProject && (
         <section className="card">
           <div className="tab-row" role="tablist" aria-label="Project ticket views">
-            <button type="button" className={activeTab === 'plans' ? 'tab active' : 'tab'} role="tab" aria-selected={activeTab === 'plans'} onClick={() => setActiveTab('plans')}>Plans</button>
-            <button type="button" className={activeTab === 'tickets' ? 'tab active' : 'tab'} role="tab" aria-selected={activeTab === 'tickets'} onClick={() => setActiveTab('tickets')}>Tickets</button>
+            <button
+              id="ticket-tab-plans"
+              type="button"
+              className={activeTab === 'plans' ? 'tab active' : 'tab'}
+              role="tab"
+              aria-selected={activeTab === 'plans'}
+              aria-controls="ticket-panel-plans"
+              tabIndex={activeTab === 'plans' ? 0 : -1}
+              onKeyDown={handleTabListKeyDown}
+              onClick={() => setActiveTab('plans')}
+            >
+              Plans
+            </button>
+            <button
+              id="ticket-tab-tickets"
+              type="button"
+              className={activeTab === 'tickets' ? 'tab active' : 'tab'}
+              role="tab"
+              aria-selected={activeTab === 'tickets'}
+              aria-controls="ticket-panel-tickets"
+              tabIndex={activeTab === 'tickets' ? 0 : -1}
+              onKeyDown={handleTabListKeyDown}
+              onClick={() => setActiveTab('tickets')}
+            >
+              Tickets
+            </button>
           </div>
           <p className="muted small">{selectedProject.name}</p>
-          {activeTab === 'plans' && (
-            <form className="grid-form" onSubmit={(event) => { event.preventDefault(); generateTickets.mutate() }}>
+          <div id="ticket-panel-plans" role="tabpanel" aria-labelledby="ticket-tab-plans" tabIndex={0} hidden={activeTab !== 'plans'}>
+            {activeTab === 'plans' && (
+            <form className="grid-form" onSubmit={(event) => { event.preventDefault(); generateTickets.mutate(false) }}>
               <label>
                 <span className="field-caption">Plan type</span>
                 <select value={planType} onChange={(event) => setPlanType(event.target.value as 'Daily' | 'Weekly')}>
@@ -394,18 +476,17 @@ export default function TicketsPage() {
                   />
                 )}
               </div>
-              {generationError && <div className="banner error full" role="alert">{generationError}</div>}
-              {generationNotice && <div className="banner info full" role="status">{generationNotice}</div>}
               <div className="actions full">
                 <button type="submit" disabled={generateTickets.isPending || sites.isLoading || sites.isError || selectedSites.length === 0}>
                   {generateTickets.isPending ? 'Generating...' : 'Create plan and generate tickets'}
                 </button>
               </div>
             </form>
-          )}
-          {activeTab === 'tickets' && (
+            )}
+          </div>
+          <div id="ticket-panel-tickets" role="tabpanel" aria-labelledby="ticket-tab-tickets" tabIndex={0} hidden={activeTab !== 'tickets'}>
+            {activeTab === 'tickets' && (
             <>
-              {notificationError && <div className="banner error" role="alert">{notificationError}</div>}
               {projectTickets.isError && <div className="banner error" role="alert">Could not load tickets: {projectTickets.error.message}</div>}
               <div className="table-wrap">
                 <table>
@@ -417,8 +498,16 @@ export default function TicketsPage() {
                     )}
                     {projectTickets.data?.map((ticket) => (
                       <tr key={ticket.id}>
-                        <td><span className="status-badge neutral">{ticket.status}</span></td>
-                        <td><Link className="link" to={`/tickets/${ticket.id}`}>{ticket.site_name}</Link></td>
+                        <td><StatusBadge status={ticket.status} /></td>
+                        <td>
+                          <Link
+                            className="link"
+                            to={`/tickets/${ticket.id}`}
+                            state={createDetailNavigationState(location, ticketListContext)}
+                          >
+                            {ticket.site_name}
+                          </Link>
+                        </td>
                         <td>{ticket.assignee_name}</td>
                         <td>{new Date(ticket.created_at).toLocaleDateString()}</td>
                         {(profile?.role === 'team_lead' || profile?.role === 'admin') && (
@@ -426,7 +515,6 @@ export default function TicketsPage() {
                             <button type="button" className="link" onClick={() => {
                               setSelectedTicketId(ticket.id)
                               setSelectedAssignee(ticket.assigned_to ?? '')
-                              setAssignmentError('')
                             }}>
                               {ticket.assigned_to ? 'Reassign' : 'Assign'}
                             </button>
@@ -438,8 +526,44 @@ export default function TicketsPage() {
                 </table>
               </div>
             </>
-          )}
+            )}
+          </div>
         </section>
+      )}
+
+      {activeTicketConfirmationOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !generateTickets.isPending) {
+              setActiveTicketConfirmationOpen(false)
+            }
+          }}
+        >
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="active-ticket-title">
+            <h2 id="active-ticket-title">An active ticket already exists</h2>
+            <p>
+              At least one selected site already has an active ticket. Continuing will create another ticket for the selected site(s).
+            </p>
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={generateTickets.isPending}
+                onClick={() => setActiveTicketConfirmationOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={generateTickets.isPending}
+                onClick={() => generateTickets.mutate(true)}
+              >
+                {generateTickets.isPending ? 'Generating...' : 'Continue anyway'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {selectedTicket && (profile?.role === 'team_lead' || profile?.role === 'admin') && (
@@ -460,7 +584,6 @@ export default function TicketsPage() {
                 </select>
               </label>
             )}
-            {assignmentError && <div className="banner error" role="alert">{assignmentError}</div>}
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setSelectedTicketId('')} disabled={assignTicket.isPending}>Cancel</button>
               <button type="button" onClick={() => assignTicket.mutate()} disabled={assignTicket.isPending || assignmentCandidates.isLoading || assignmentCandidates.isError || !selectedAssignee}>

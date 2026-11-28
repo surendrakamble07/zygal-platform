@@ -18,9 +18,12 @@ import {
 } from '../lib/report-queries'
 import { downloadCsv } from '../lib/csv'
 import StatusBadge from '../components/StatusBadge'
+import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import Pagination from '../components/Pagination'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
+import { useToast } from '../components/ToastProvider'
+import { handleTabListKeyDown } from '../lib/tablist'
 
 const PAGE_SIZE = 25
 const EMPTY_FILTERS: ReportFilters = {
@@ -120,22 +123,21 @@ export default function ReportsPage() {
   const [tab, setTab] = useState<Tab>('jobs')
   const [searchParams] = useSearchParams()
   const { profile } = useAuth()
+  const toast = useToast()
   const [jobFilters, setJobFilters] = useState<ReportFilters>(() => ({
     ...EMPTY_FILTERS,
     projectId: searchParams.get('projectId') ?? '',
   }))
   const [exporting, setExporting] = useState(false)
-  const [exportError, setExportError] = useState('')
   const [exportNote, setExportNote] = useState('')
   const canExport = profile?.role === 'admin' || profile?.role === 'team_lead'
 
   async function exportFullReport() {
     if (!profile) {
-      setExportError('Could not prepare the full report: your user profile is unavailable.')
+      toast.error('Could not prepare the full report: your user profile is unavailable.')
       return
     }
     setExporting(true)
-    setExportError('')
     setExportNote('')
     try {
       const [projectRows, jobExport, materialRows, employeeRows] = await Promise.all([
@@ -188,12 +190,13 @@ export default function ReportsPage() {
           row.login_days,
         ]))
       XLSX.writeFile(workbook, `zygal-full-report-${localDateStamp(new Date())}.xlsx`)
+      toast.success('Full report downloaded.')
       if (jobExport.truncated) {
         setExportNote('The Jobs sheet is limited to the first 5,000 matching rows. Narrow the Job data filters for a complete export.')
       }
     } catch (error) {
       const details = error instanceof Error ? error.message : String(error)
-      setExportError(`Could not prepare the full report: ${details}`)
+      toast.error(`Could not prepare the full report: ${details}`)
     } finally {
       setExporting(false)
     }
@@ -201,31 +204,67 @@ export default function ReportsPage() {
 
   return (
     <section className="card">
-      <div className="head-row">
-        <h2>Reports</h2>
-        {canExport && (
-          <button className="secondary" onClick={exportFullReport} disabled={exporting}>
+      <PageHeader
+        title="Reports"
+        description="Review job, hardware, and productivity data."
+        actions={canExport && (
+          <button type="button" className="secondary" onClick={exportFullReport} disabled={exporting}>
             {exporting ? 'Preparing report...' : 'Export full report (Excel)'}
           </button>
         )}
-      </div>
-      {exportError && <div className="banner error" role="alert">{exportError}</div>}
+      />
       {exportNote && <div className="banner warn">{exportNote}</div>}
-      <div className="tab-row">
-        <button className={tab === 'jobs' ? 'tab active' : 'tab'} onClick={() => setTab('jobs')}>
+      <div className="tab-row" role="tablist" aria-label="Report views">
+        <button
+          id="report-tab-jobs"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'jobs'}
+          aria-controls="report-panel-jobs"
+          tabIndex={tab === 'jobs' ? 0 : -1}
+          className={tab === 'jobs' ? 'tab active' : 'tab'}
+          onKeyDown={handleTabListKeyDown}
+          onClick={() => setTab('jobs')}
+        >
           Job data
         </button>
-        <button className={tab === 'hardware' ? 'tab active' : 'tab'} onClick={() => setTab('hardware')}>
+        <button
+          id="report-tab-hardware"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'hardware'}
+          aria-controls="report-panel-hardware"
+          tabIndex={tab === 'hardware' ? 0 : -1}
+          className={tab === 'hardware' ? 'tab active' : 'tab'}
+          onKeyDown={handleTabListKeyDown}
+          onClick={() => setTab('hardware')}
+        >
           Hardware
         </button>
-        <button className={tab === 'productivity' ? 'tab active' : 'tab'} onClick={() => setTab('productivity')}>
+        <button
+          id="report-tab-productivity"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'productivity'}
+          aria-controls="report-panel-productivity"
+          tabIndex={tab === 'productivity' ? 0 : -1}
+          className={tab === 'productivity' ? 'tab active' : 'tab'}
+          onKeyDown={handleTabListKeyDown}
+          onClick={() => setTab('productivity')}
+        >
           Productivity
         </button>
       </div>
 
-      {tab === 'jobs' && <JobReportTab filters={jobFilters} onFiltersChange={setJobFilters} />}
-      {tab === 'hardware' && <HardwareReportTab />}
-      {tab === 'productivity' && <EmployeeProductivityTab />}
+      <div id="report-panel-jobs" role="tabpanel" aria-labelledby="report-tab-jobs" tabIndex={0} hidden={tab !== 'jobs'}>
+        {tab === 'jobs' && <JobReportTab filters={jobFilters} onFiltersChange={setJobFilters} />}
+      </div>
+      <div id="report-panel-hardware" role="tabpanel" aria-labelledby="report-tab-hardware" tabIndex={0} hidden={tab !== 'hardware'}>
+        {tab === 'hardware' && <HardwareReportTab />}
+      </div>
+      <div id="report-panel-productivity" role="tabpanel" aria-labelledby="report-tab-productivity" tabIndex={0} hidden={tab !== 'productivity'}>
+        {tab === 'productivity' && <EmployeeProductivityTab />}
+      </div>
     </section>
   )
 }

@@ -4,7 +4,7 @@ interface Props {
 
 function getTone(status: string): string {
   const normalized = status.trim().toLowerCase()
-  if (/^(active|completed|complete|resolved|live|done|online|ok)$/.test(normalized)) return 'success'
+  if (/^(active|completed|complete|resolved|live|done|online|ok|current)$/.test(normalized)) return 'success'
   if (/pending|warning|partially/.test(normalized)) return 'warning'
   if (/blocked|inactive|failed|rejected|error|offline|deactivated|removed/.test(normalized)) return 'danger'
   if (normalized === 'logged in') return 'progress'

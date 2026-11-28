@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/auth-context'
 import { supabase } from '../lib/supabase'
+import PageHeader from '../components/PageHeader'
 
 interface EmployeeNote {
   id: string
@@ -181,10 +182,7 @@ export default function NotesPage() {
 
   return (
     <>
-      <div>
-        <h1>My Notes</h1>
-        <p className="muted">A private notebook for your daily notes.</p>
-      </div>
+      <PageHeader title="My Notes" description="A private notebook for your daily notes." />
 
       <section className="card">
         <label>

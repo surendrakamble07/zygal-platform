@@ -22,6 +22,7 @@ export type IconName =
   | 'empty'
   | 'logout'
   | 'bell'
+  | 'check'
 
 interface Props {
   name: IconName
@@ -53,6 +54,7 @@ const PATHS: Record<IconName, string> = {
   empty: 'M4 5h16v14H4zM8 9h8m-8 4h5',
   logout: 'M10 17l5-5-5-5m5 5H3m9-8h8v16h-8',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
+  check: 'm5 12 4 4L19 6',
 }
 
 export default function Icon({ name, size = 20, className }: Props) {

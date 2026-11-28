@@ -70,26 +70,37 @@ function KpiCard({
   icon,
   tone,
   to,
+  isLoading,
+  isUnavailable,
 }: {
   label: string;
-  value: number | string;
+  value: number | string | undefined;
   icon: IconName;
   tone?: "blue" | "neutral" | "ok" | "warn" | "bad" | "purple" | "teal";
   to?: string;
+  isLoading: boolean;
+  isUnavailable: boolean;
 }) {
+  const valueContent = isLoading ? (
+    <span className="skeleton-bar kpi-skeleton" role="status" aria-label={`Loading ${label}`} />
+  ) : isUnavailable ? (
+    <span className="kpi-state-message kpi-state-error">Unavailable</span>
+  ) : value === undefined ? (
+    <span className="kpi-state-message">No data</span>
+  ) : value;
   const content = (
     <>
       <div className="kpi-heading">
         <span className={`kpi-icon kpi-icon-${tone ?? "blue"}`}><Icon name={icon} size={20} /></span>
         <span className="kpi-label">{label}</span>
       </div>
-      <div className="kpi-number">
-        {value === "..." ? <span className="skeleton-bar kpi-skeleton" /> : value}
-      </div>
+      <div className="kpi-number">{valueContent}</div>
     </>
   );
   const className = `kpi premium-kpi${to ? " kpi-clickable" : ""}`;
-  return to ? <Link to={to} className={className}>{content}</Link> : <div className={className}>{content}</div>;
+  return to
+    ? <Link to={to} className={className} aria-busy={isLoading}>{content}</Link>
+    : <div className={className} aria-busy={isLoading}>{content}</div>;
 }
 
 export default function HomePage() {
@@ -173,11 +184,13 @@ export default function HomePage() {
     b.total_sites - a.total_sites ||
     a.project_name.localeCompare(b.project_name),
   );
+  const statsLoading = stats.isPending && !stats.data;
+  const statsUnavailable = stats.isError && !stats.data;
   const totalJobs = stats.data?.totalJobsThisMonth ?? 0;
   const completedJobs = statusRows.find((row) => row.name === "Completed")?.count ?? 0;
   const completionRate = totalJobs
     ? `${Math.round((completedJobs / totalJobs) * 100)}%`
-    : "—";
+    : "No jobs";
 
   return (
     <div className="dashboard-page">
@@ -219,7 +232,10 @@ export default function HomePage() {
         <span className="reporting-period">Showing: <strong>{rangeLabel}</strong></span>
       </section>
 
-      {stats.isError && <div className="banner error" role="alert">Could not load dashboard data. <button type="button" className="secondary" onClick={() => void stats.refetch()}>Retry</button></div>}
+      {stats.isError && <div className="banner error" role="alert">
+        {stats.data ? "Could not refresh dashboard data. Showing the last loaded values." : "Could not load dashboard data."}
+        {" "}<button type="button" className="secondary" onClick={() => void stats.refetch()}>Retry</button>
+      </div>}
 
       <section className="dashboard-kpi-group" aria-labelledby="dashboard-overview-heading">
         <div className="dashboard-kpi-group-heading">
@@ -229,11 +245,11 @@ export default function HomePage() {
           </div>
         </div>
         <div className="kpi-row premium-kpi-row" aria-label="Overview metrics">
-          <KpiCard label="Active sites" value={stats.data?.activeSites ?? "..."} icon="building" tone="blue" to="/sites?status=Active" />
-          <KpiCard label="Total Job" value={stats.data?.totalJobsThisMonth ?? "..."} icon="clipboard-list" tone="neutral" to="/jobs" />
-          <KpiCard label="Total Live" value={stats.data?.completedThisMonth ?? "..."} icon="chart" tone="ok" to="/jobs" />
-          <KpiCard label="Handover pending" value={stats.data?.pendingHandover ?? "..."} icon="clipboard-list" tone="warn" to="/jobs?handover=Pending" />
-          <KpiCard label="Material Status" value={stats.data?.pendingMaterial ?? "..."} icon="smartphone" tone="bad" to="/reports?tab=hardware&pending=1" />
+          <KpiCard label="Active sites" value={stats.data?.activeSites} icon="building" tone="blue" to="/sites?status=Active" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Total Job" value={stats.data?.totalJobsThisMonth} icon="clipboard-list" tone="neutral" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Total Live" value={stats.data?.completedThisMonth} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Handover pending" value={stats.data?.pendingHandover} icon="clipboard-list" tone="warn" to="/jobs?handover=Pending" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Material Status" value={stats.data?.pendingMaterial} icon="smartphone" tone="bad" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
         </div>
       </section>
       <section className="dashboard-kpi-group" aria-labelledby="dashboard-people-heading">
@@ -244,11 +260,11 @@ export default function HomePage() {
           </div>
         </div>
         <div className="kpi-row premium-kpi-row" aria-label="People and workload metrics">
-          <KpiCard label="Active Employees" value={stats.data?.activeEmployees ?? "..."} icon="users" tone="teal" to="/users" />
-          <KpiCard label="Logged In Today" value={stats.data?.loggedInToday ?? "..."} icon="activity" tone="blue" />
-          <KpiCard label="Jobs Today" value={stats.data?.jobsToday ?? "..."} icon="clipboard-list" tone="purple" to="/jobs" />
-          <KpiCard label="Completion Rate" value={stats.isLoading ? "..." : completionRate} icon="chart" tone="ok" to="/jobs" />
-          <KpiCard label="Pending Work" value={stats.data ? stats.data.pendingHandover + stats.data.pendingMaterial : "..."} icon="clipboard-list" tone="warn" to="/reports?tab=hardware&pending=1" />
+          <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Logged In Today" value={stats.data?.loggedInToday} icon="activity" tone="blue" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Pending Work" value={stats.data ? stats.data.pendingHandover + stats.data.pendingMaterial : undefined} icon="clipboard-list" tone="warn" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
         </div>
       </section>
       <section className="card quick-actions">
@@ -282,8 +298,12 @@ export default function HomePage() {
         </section>
 
         <section className="card final-status-card">
-          <div className="section-heading"><div><p className="dashboard-eyebrow">Reporting period</p><h2>Final Status Overview</h2></div><strong className="section-total">{totalStatusCount}</strong></div>
-          {stats.data && statusRows.length === 0 ? (
+          <div className="section-heading"><div><p className="dashboard-eyebrow">Reporting period</p><h2>Final Status Overview</h2></div><strong className="section-total">{stats.data ? totalStatusCount : "—"}</strong></div>
+          {!stats.data ? (
+            <div className="empty-state compact" role={stats.isError ? "alert" : "status"}>
+              <span>{stats.isError ? "Status overview unavailable." : "Loading status overview…"}</span>
+            </div>
+          ) : statusRows.length === 0 ? (
             <div className="empty-state compact"><Icon name="empty" /><span>No jobs logged in this period.</span></div>
           ) : (
             <div className="status-donut-layout">
@@ -343,11 +363,13 @@ export default function HomePage() {
       <section className="card projects-overview">
         <div className="section-heading">
           <div><p className="dashboard-eyebrow">Portfolio</p><h2>Projects Overview</h2></div>
-          <span className="muted small">{projects.length} projects</span>
+          <span className="muted small">{projectDashboard.data ? `${projects.length} projects` : projectDashboard.isError ? "Unavailable" : "Loading projects…"}</span>
         </div>
-        {projectDashboard.isError ? (
-          <div className="banner error">Could not load project data. <button type="button" className="secondary" onClick={() => void projectDashboard.refetch()}>Retry</button></div>
-        ) : (
+        {projectDashboard.isError && <div className="banner error" role="alert">
+          {projectDashboard.data ? "Could not refresh project data. Showing the last loaded results." : "Could not load project data."}
+          {" "}<button type="button" className="secondary" onClick={() => void projectDashboard.refetch()}>Retry</button>
+        </div>}
+        {(projectDashboard.data || projectDashboard.isLoading) && (
           <div className="table-wrap projects-table-wrap">
             <table>
               <thead><tr><th>Project Name</th><th>Total Sites</th><th>Live</th><th>Pending</th><th>Handover Pending</th><th>Material Pending</th><th>Progress</th></tr></thead>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/auth-context'
 import { useEmployeeTicketProductivity, useMyProductivity } from '../lib/report-queries'
+import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
 
 type DateRangePreset = 'this-month' | 'last-month' | 'custom'
@@ -37,10 +38,7 @@ export default function MyActivityPage() {
 
   return (
     <section className="card">
-      <div className="head-row">
-        <h2>My Activity</h2>
-        <span className="muted small">Your work summary</span>
-      </div>
+      <PageHeader title="My Activity" description="Your work summary." />
 
       <div className="filters">
         <label>

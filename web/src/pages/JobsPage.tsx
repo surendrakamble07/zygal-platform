@@ -1,17 +1,20 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth/auth-context'
 import { jobsSelect, useCallTypes, useFinalStatuses, useHandoverStatuses, useVendorTypes, type JoinedJob } from '../lib/job-queries'
 import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import StatusBadge from '../components/StatusBadge'
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from '../components/TestDataControls'
 import Pagination from '../components/Pagination'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import type { JobTestingValues } from '../lib/job-testing'
+import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from '../lib/route-context'
 import JobForm from './JobForm'
+import { useToast } from '../components/ToastProvider'
 
 const PAGE_SIZE = 25
 const COLUMN_STORAGE_KEY = 'zygal-jobs-visible-columns'
@@ -70,6 +73,35 @@ interface JobColumn {
   label: string
   defaultVisible?: boolean
   render: (job: JobTableRow) => ReactNode
+}
+
+interface JobListContext {
+  page: number
+  searchInput: string
+  search: string
+  callType: string
+  handover: string
+  finalStatus: string
+  vendorType: string
+  dateFrom: string
+  dateTo: string
+  dummyFilter: DummyFilter
+}
+
+function isJobListContext(value: unknown): value is JobListContext {
+  if (!isRecord(value)) return false
+  return typeof value.page === 'number'
+    && Number.isInteger(value.page)
+    && value.page >= 0
+    && typeof value.searchInput === 'string'
+    && typeof value.search === 'string'
+    && typeof value.callType === 'string'
+    && typeof value.handover === 'string'
+    && typeof value.finalStatus === 'string'
+    && typeof value.vendorType === 'string'
+    && typeof value.dateFrom === 'string'
+    && typeof value.dateTo === 'string'
+    && (value.dummyFilter === 'real' || value.dummyFilter === 'test' || value.dummyFilter === 'all')
 }
 
 const COLUMNS: JobColumn[] = [
@@ -197,6 +229,9 @@ function toJobTableRow(
 
 export default function JobsPage() {
   const { profile } = useAuth()
+  const location = useLocation()
+  const toast = useToast()
+  const restoredContext = readPageContext(location.state, 'jobs', isJobListContext)
   const isAdmin = profile?.role === 'admin'
   const queryClient = useQueryClient()
   const callTypes = useCallTypes()
@@ -204,17 +239,17 @@ export default function JobsPage() {
   const finalStatuses = useFinalStatuses()
   const vendorTypes = useVendorTypes()
 
-  const [page, setPage] = useState(0)
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [callType, setCallType] = useState('')
-  const [handover, setHandover] = useState('')
-  const [finalStatus, setFinalStatus] = useState('')
-  const [vendorType, setVendorType] = useState('')
-  const [dateFrom, setDateFrom] = useState('')
-  const [dateTo, setDateTo] = useState('')
-  const [dummyFilter, setDummyFilter] = useState<DummyFilter>('real')
-  const [actionError, setActionError] = useState('')
+  const [page, setPage] = useState(() => restoredContext?.page ?? 0)
+  const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? '')
+  const [search, setSearch] = useState(() => restoredContext?.search ?? '')
+  const [callType, setCallType] = useState(() => restoredContext?.callType ?? '')
+  const [handover, setHandover] = useState(() => restoredContext?.handover ?? '')
+  const [finalStatus, setFinalStatus] = useState(() => restoredContext?.finalStatus ?? '')
+  const [vendorType, setVendorType] = useState(() => restoredContext?.vendorType ?? '')
+  const [dateFrom, setDateFrom] = useState(() => restoredContext?.dateFrom ?? '')
+  const [dateTo, setDateTo] = useState(() => restoredContext?.dateTo ?? '')
+  const [dummyFilter, setDummyFilter] = useState<DummyFilter>(() => restoredContext?.dummyFilter ?? 'real')
+  const previousSearchInput = useRef(searchInput)
   const [adding, setAdding] = useState(false)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [visibleColumns, setVisibleColumns] = useState<string[]>(initialVisibleColumns)
@@ -225,14 +260,16 @@ export default function JobsPage() {
       const { error } = await supabase.from('jobs').update({ is_dummy }).eq('id', id)
       if (error) throw error
     },
-    onSuccess: () => {
-      setActionError('')
+    onSuccess: (_data, variables) => {
+      toast.success(variables.is_dummy ? 'Job marked as test data.' : 'Job removed from test data.')
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: (error: Error) => toast.error(error.message),
   })
 
   useEffect(() => {
+    if (previousSearchInput.current === searchInput) return
+    previousSearchInput.current = searchInput
     const t = window.setTimeout(() => {
       setSearch(searchInput.trim())
       setPage(0)
@@ -296,6 +333,18 @@ export default function JobsPage() {
   const rows = jobs.data?.rows ?? []
   const total = jobs.data?.total ?? 0
   const shownColumns = COLUMNS.filter((column) => visibleColumns.includes(column.id))
+  const jobListContext = createPageContext('jobs', {
+    page,
+    searchInput,
+    search,
+    callType,
+    handover,
+    finalStatus,
+    vendorType,
+    dateFrom,
+    dateTo,
+    dummyFilter,
+  })
 
   function toggleColumn(columnId: string) {
     const next = visibleColumns.includes(columnId)
@@ -313,42 +362,44 @@ export default function JobsPage() {
   return (
     <>
       <section className="card">
-        <div className="head-row">
-          <h2>Jobs</h2>
-          <div className="jobs-toolbar">
-            <div className="column-picker">
-              <button
-                type="button"
-                className="secondary"
-                aria-expanded={columnsOpen}
-                aria-controls="jobs-column-options"
-                onClick={() => setColumnsOpen((open) => !open)}
-              >
-                Columns
-              </button>
-              {columnsOpen && (
-                <div className="column-options" id="jobs-column-options">
-                  {COLUMNS.map((column) => (
-                    <label key={column.id} className="column-option">
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns.includes(column.id)}
-                        onChange={() => toggleColumn(column.id)}
-                      />
-                      {column.label}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button onClick={() => setAdding(true)}><Icon name="plus" size={17} />New job</button>
-          </div>
-        </div>
+        <PageHeader
+          title="Jobs"
+          description="Review field work and manage job progress."
+          actions={
+            <>
+              <div className="column-picker">
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-expanded={columnsOpen}
+                  aria-controls="jobs-column-options"
+                  onClick={() => setColumnsOpen((open) => !open)}
+                >
+                  Columns
+                </button>
+                {columnsOpen && (
+                  <div className="column-options" id="jobs-column-options">
+                    {COLUMNS.map((column) => (
+                      <label key={column.id} className="column-option">
+                        <input
+                          type="checkbox"
+                          checked={visibleColumns.includes(column.id)}
+                          onChange={() => toggleColumn(column.id)}
+                        />
+                        {column.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />New job</button>
+            </>
+          }
+        />
 
         {columnPreferenceError && (
           <div className="banner warn" role="status">Column choices could not be saved in this browser.</div>
         )}
-        {actionError && <div className="banner error" role="alert">{actionError}</div>}
 
         <div className="filters">
           <input
@@ -424,7 +475,12 @@ export default function JobsPage() {
               {rows.map((job) => (
                 <tr key={job.id}>
                   <td>
-                    <Link className="icon-action table-link" aria-label={`View job ${job.job_no}`} to={`/jobs/${job.id}`}>
+                    <Link
+                      className="icon-action table-link"
+                      aria-label={`View job ${job.job_no}`}
+                      to={`/jobs/${job.id}`}
+                      state={createDetailNavigationState(location, jobListContext)}
+                    >
                       <Icon name="view" size={16} />#{job.job_no}
                     </Link>
                     {job.is_dummy && <TestDataBadge />}

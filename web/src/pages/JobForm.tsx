@@ -24,6 +24,7 @@ import {
 import type { Device } from "../lib/device-types";
 import type { Job } from "../lib/job-types";
 import JobTestingFields from "../components/JobTestingFields";
+import { useToast } from "../components/ToastProvider";
 
 interface Props {
   job: Job | null;
@@ -133,6 +134,7 @@ function friendlySaveError(err: unknown): string {
 
 export default function JobForm({ job, onClose, onSaved }: Props) {
   const qc = useQueryClient();
+  const toast = useToast();
   const { profile } = useAuth();
   const callTypes = useCallTypes();
   const handoverStatuses = useHandoverStatuses();
@@ -740,12 +742,15 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       void qc.invalidateQueries({ queryKey: ["devices", "by-site", siteId] });
       void qc.invalidateQueries({ queryKey: ["job", id] });
       void qc.invalidateQueries({ queryKey: ["job-materials", id] });
+      toast.success(job ? "Job details saved." : "Your job has been submitted successfully!", {
+        celebration: !job,
+      });
       if (!job) onSaved?.(id);
       onClose();
     },
     onError: (err) => {
       setUploadingSimPhoto(false);
-      setError(friendlySaveError(err));
+      toast.error(friendlySaveError(err));
     },
   });
 
