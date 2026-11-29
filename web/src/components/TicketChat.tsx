@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/auth-context'
 import { useToast } from './ToastProvider'
 import { supabase } from '../lib/supabase'
+import {
+  getProjectTeamLeadIds,
+  insertTicketNotifications,
+  invalidateTicketNotificationQueries,
+} from '../lib/ticket-notifications'
 
 const CHAT_BUCKET = 'ticket-chat-attachments'
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024
@@ -68,7 +73,19 @@ function displayMessage(message: string): string {
   return message.replace(/^\[Migrated (?:Work Log|Comment)\]\s*/, '')
 }
 
-export default function TicketChat({ ticketId }: { ticketId: string }) {
+interface Props {
+  ticketId: string
+  projectId: string
+  currentAssigneeId: string | null
+  ticketLabel: string
+}
+
+export default function TicketChat({
+  ticketId,
+  projectId,
+  currentAssigneeId,
+  ticketLabel,
+}: Props) {
   const { profile } = useAuth()
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -202,11 +219,41 @@ export default function TicketChat({ ticketId }: { ticketId: string }) {
         throw insertError
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setDraft('')
       setAttachment(null)
       toast.success('Message sent.')
       void queryClient.invalidateQueries({ queryKey: ['ticket-messages', ticketId] })
+      try {
+        if (!profile?.id) return
+        let assigneeId = currentAssigneeId
+        if (!assigneeId) {
+          const { data, error } = await supabase
+            .from('ticket_assignments')
+            .select('assigned_to')
+            .eq('ticket_id', ticketId)
+            .eq('is_current', true)
+            .maybeSingle()
+          if (error) throw error
+          assigneeId = data?.assigned_to ?? null
+        }
+
+        const recipients = assigneeId === profile.id
+          ? await getProjectTeamLeadIds(projectId)
+          : assigneeId ? [assigneeId] : []
+        const recipientsToNotify = recipients.filter((recipientId) => recipientId !== profile.id)
+        if (!recipientsToNotify.length) return
+
+        await insertTicketNotifications(
+          ticketId,
+          'Commented',
+          `New chat message from ${profile.full_name} for ${ticketLabel}.`,
+          recipientsToNotify,
+        )
+        invalidateTicketNotificationQueries(queryClient, recipientsToNotify)
+      } catch (error) {
+        toast.error(`Message sent, but its notification could not be sent: ${errorMessage(error)}`)
+      }
     },
     onError: (error) => toast.error(errorMessage(error)),
   })

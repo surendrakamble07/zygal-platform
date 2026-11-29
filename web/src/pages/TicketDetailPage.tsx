@@ -438,7 +438,12 @@ export default function TicketDetailPage() {
         </div>
       </section>
 
-      <TicketChat ticketId={ticket.data.id} />
+      <TicketChat
+        ticketId={ticket.data.id}
+        projectId={ticket.data.project_id}
+        currentAssigneeId={currentAssignment?.assigned_to ?? null}
+        ticketLabel={site.data?.branch_name || site.data?.branch_code || ticket.data.id}
+      />
 
       {(canSubmit || canReview || canCancel) && (
         <section className="card">
