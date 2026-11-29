@@ -198,11 +198,15 @@ export default function JobDetail() {
         Pick<Job, "handover_status" | "final_status">
       >,
     ) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("jobs")
         .update(patch)
-        .eq("id", jobId);
-      if (error) throw error;
+        .eq("id", jobId)
+        .select("id");
+      if (error) throw new Error(`Could not update job status: ${error.message}`);
+      if (!data?.length) {
+        throw new Error("The job status was not updated. You may not have permission to change this job.");
+      }
     },
     onSuccess: (_data, patch) => {
       toast.success(
@@ -210,7 +214,8 @@ export default function JobDetail() {
       );
       invalidateJob();
     },
-    onError: (err) => toast.error(friendlyJobError(err)),
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : friendlyJobError(err)),
   });
 
   const addChecklist = useMutation({

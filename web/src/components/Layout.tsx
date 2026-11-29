@@ -322,7 +322,6 @@ export default function Layout() {
 
   // Hiding a link is only a convenience. The database rules are the real protection.
   const items = NAV.filter((n) => {
-    if (profile.role === "support" && n.to === "/") return false;
     if (!n.roles || n.roles.includes(profile.role)) return true;
     if (profile.role === 'other') {
       const pageKey = n.to.replace(/^\//, '').replace(/\/$/, '') || 'dashboard';

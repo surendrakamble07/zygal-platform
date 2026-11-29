@@ -252,21 +252,23 @@ export default function HomePage() {
           <KpiCard label="Material Status" value={stats.data?.pendingMaterial} icon="smartphone" tone="bad" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
         </div>
       </section>
-      <section className="dashboard-kpi-group" aria-labelledby="dashboard-people-heading">
-        <div className="dashboard-kpi-group-heading">
-          <div>
-            <p className="dashboard-eyebrow">Workforce &amp; delivery</p>
-            <h2 id="dashboard-people-heading">People &amp; Workload</h2>
+      {profile.role !== "support" && (
+        <section className="dashboard-kpi-group" aria-labelledby="dashboard-people-heading">
+          <div className="dashboard-kpi-group-heading">
+            <div>
+              <p className="dashboard-eyebrow">Workforce &amp; delivery</p>
+              <h2 id="dashboard-people-heading">People &amp; Workload</h2>
+            </div>
           </div>
-        </div>
-        <div className="kpi-row premium-kpi-row" aria-label="People and workload metrics">
-          <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          <KpiCard label="Logged In Today" value={stats.data?.loggedInToday} icon="activity" tone="blue" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          <KpiCard label="Pending Work" value={stats.data ? stats.data.pendingHandover + stats.data.pendingMaterial : undefined} icon="clipboard-list" tone="warn" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-        </div>
-      </section>
+          <div className="kpi-row premium-kpi-row" aria-label="People and workload metrics">
+            <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Logged In Today" value={stats.data?.loggedInToday} icon="activity" tone="blue" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Pending Work" value={stats.data ? stats.data.pendingHandover + stats.data.pendingMaterial : undefined} icon="clipboard-list" tone="warn" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          </div>
+        </section>
+      )}
       <section className="card quick-actions">
         <div className="section-heading"><div><p className="dashboard-eyebrow">Shortcuts</p><h2>Quick Actions</h2></div></div>
         <div className="quick-action-grid">

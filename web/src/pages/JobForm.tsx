@@ -599,7 +599,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         savedJobId = data.id;
         setPersistedJobId(savedJobId);
       } else {
-        const { error: updateError } = await supabase
+        const { data: updatedRows, error: updateError } = await supabase
           .from("jobs")
           .update({
             job_date: jobDate,
@@ -611,8 +611,18 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
             final_status: finalStatus,
             remark: remark.trim(),
           })
-          .eq("id", savedJobId);
-        if (updateError) throw updateError;
+          .eq("id", savedJobId)
+          .select("id");
+        if (updateError) {
+          throw new JobFormValidationError(
+            `Could not update job details: ${updateError.message}`,
+          );
+        }
+        if (!updatedRows?.length) {
+          throw new JobFormValidationError(
+            "The job was not updated. You may not have permission to edit this job.",
+          );
+        }
       }
 
       if (!savedJobId) throw new Error("The job could not be saved.");

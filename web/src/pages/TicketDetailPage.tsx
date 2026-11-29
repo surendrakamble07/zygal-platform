@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../auth/auth-context'
@@ -8,11 +8,10 @@ import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import { supabase } from '../lib/supabase'
 import { resolveDetailNavigationState } from '../lib/route-context'
 import {
-  getProjectTeamLeadIds,
-  insertTicketNotifications,
   invalidateTicketNotificationQueries,
 } from '../lib/ticket-notifications'
 import { useToast } from '../components/ToastProvider'
+import TicketChat from '../components/TicketChat'
 
 interface TicketRecord {
   id: string
@@ -40,31 +39,6 @@ interface TicketReviewRecord {
   remark: string | null
   created_at: string
   reviewer_name: string
-}
-
-interface WorkLogRecord {
-  id: string
-  author_id: string | null
-  note: string
-  logged_at: string
-  author_name: string
-}
-
-interface CommentRecord {
-  id: string
-  author_id: string | null
-  comment: string
-  created_at: string
-  author_name: string
-}
-
-interface AttachmentRecord {
-  id: string
-  storage_path: string
-  file_name: string
-  uploaded_by: string | null
-  created_at: string
-  download_url: string
 }
 
 interface ContributorDraft {
@@ -99,8 +73,6 @@ export default function TicketDetailPage() {
   const { profile } = useAuth()
   const queryClient = useQueryClient()
   const toast = useToast()
-  const [workLogNote, setWorkLogNote] = useState('')
-  const [comment, setComment] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [reopenRemark, setReopenRemark] = useState('')
   const [isReopenModalOpen, setIsReopenModalOpen] = useState(false)
@@ -204,7 +176,6 @@ export default function TicketDetailPage() {
   const currentAssignment = assignmentHistory.data?.find((assignment) => assignment.is_current)
   const isCurrentAssignee = !!profile?.id && currentAssignment?.assigned_to === profile.id
   const canManageProject = profile?.role === 'admin' || (isLeadOrAdmin && projectAccess.data === true)
-  const canViewWorkLogs = isCurrentAssignee || canManageProject
   const contributions = useQuery({
     queryKey: ['ticket-contributions', ticketId],
     enabled: !!ticket.data && canManageProject && !assignmentHistory.isLoading,
@@ -282,170 +253,15 @@ export default function TicketDetailPage() {
     ? `${contributionWhole}.${contributionFraction}`
     : contributionWhole.toString()
 
-  const workLogs = useQuery({
-    queryKey: ['ticket-work-logs', ticketId],
-    enabled: !!ticket.data && canViewWorkLogs,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('ticket_work_logs')
-        .select('id, author_id, note, logged_at')
-        .eq('ticket_id', ticket.data!.id)
-        .order('logged_at', { ascending: false })
-      if (error) throw error
-      const rows = data ?? []
-      const names = await loadNames(rows.map((row) => row.author_id as string | null))
-      return rows.map((row) => ({
-        ...row,
-        id: row.id as string,
-        author_id: row.author_id as string | null,
-        note: row.note as string,
-        logged_at: row.logged_at as string,
-        author_name: names.get(row.author_id as string) ?? 'Unknown employee',
-      })) as WorkLogRecord[]
-    },
-  })
-  const comments = useQuery({
-    queryKey: ['ticket-comments', ticketId],
-    enabled: !!ticket.data,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('ticket_comments')
-        .select('id, author_id, comment, created_at')
-        .eq('ticket_id', ticket.data!.id)
-        .order('created_at', { ascending: true })
-      if (error) throw error
-      const rows = data ?? []
-      const names = await loadNames(rows.map((row) => row.author_id as string | null))
-      return rows.map((row) => ({
-        ...row,
-        id: row.id as string,
-        author_id: row.author_id as string | null,
-        comment: row.comment as string,
-        created_at: row.created_at as string,
-        author_name: names.get(row.author_id as string) ?? 'Unknown employee',
-      })) as CommentRecord[]
-    },
-  })
-  const attachments = useQuery({
-    queryKey: ['ticket-attachments', ticketId],
-    enabled: !!ticket.data,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('ticket_attachments')
-        .select('id, storage_path, file_name, uploaded_by, created_at')
-        .eq('ticket_id', ticket.data!.id)
-        .order('created_at', { ascending: false })
-      if (error) throw error
-      const signedAttachments = await Promise.all((data ?? []).map(async (attachment) => {
-        const { data: signed, error: signedError } = await supabase.storage
-          .from('ticket-attachments')
-          .createSignedUrl(attachment.storage_path as string, 3600)
-        if (signedError) throw signedError
-        return {
-          ...attachment,
-          id: attachment.id as string,
-          storage_path: attachment.storage_path as string,
-          file_name: attachment.file_name as string,
-          uploaded_by: attachment.uploaded_by as string | null,
-          created_at: attachment.created_at as string,
-          download_url: signed.signedUrl,
-        }
-      }))
-      return signedAttachments as AttachmentRecord[]
-    },
-  })
-
   const refreshTicket = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['ticket', ticketId] }),
     queryClient.invalidateQueries({ queryKey: ['project-tickets'] }),
     queryClient.invalidateQueries({ queryKey: ['ticket-assignment-history', ticketId] }),
     queryClient.invalidateQueries({ queryKey: ['ticket-reviews', ticketId] }),
-    queryClient.invalidateQueries({ queryKey: ['ticket-work-logs', ticketId] }),
-    queryClient.invalidateQueries({ queryKey: ['ticket-comments', ticketId] }),
-    queryClient.invalidateQueries({ queryKey: ['ticket-attachments', ticketId] }),
   ]).then(() => undefined)
   const refreshMyTicketNotifications = () => {
     if (profile?.id) invalidateTicketNotificationQueries(queryClient, [profile.id])
   }
-  const addWorkLog = useMutation({
-    mutationFn: async () => {
-      if (!ticket.data || !workLogNote.trim()) throw new Error('Enter a work log note.')
-      const { error } = await supabase.from('ticket_work_logs').insert({
-        ticket_id: ticket.data.id,
-        assignment_id: currentAssignment?.id ?? null,
-        note: workLogNote.trim(),
-      })
-      if (error) throw error
-    },
-    onSuccess: () => {
-      setWorkLogNote('')
-      toast.success('Work log added.')
-      void refreshTicket()
-    },
-    onError: (error: Error) => toast.error(error.message),
-  })
-  const addComment = useMutation({
-    mutationFn: async () => {
-      if (!ticket.data || !comment.trim()) throw new Error('Enter a comment.')
-      const { error } = await supabase.from('ticket_comments').insert({
-        ticket_id: ticket.data.id,
-        comment: comment.trim(),
-      })
-      if (error) throw error
-    },
-    onSuccess: async () => {
-      setComment('')
-      toast.success('Comment posted.')
-      void refreshTicket()
-      try {
-        if (ticket.data && profile?.id) {
-          const recipients = currentAssignment?.assigned_to === profile.id
-            ? await getProjectTeamLeadIds(ticket.data.project_id)
-            : currentAssignment?.assigned_to
-              ? [currentAssignment.assigned_to]
-              : []
-          const recipientsToNotify = recipients.filter((recipientId) => recipientId !== profile.id)
-          await insertTicketNotifications(
-            ticket.data.id,
-            'Commented',
-            `A new comment was added to the ticket for ${site.data?.branch_name || site.data?.branch_code || ticket.data.id}.`,
-            recipientsToNotify,
-          )
-          invalidateTicketNotificationQueries(queryClient, recipientsToNotify)
-        }
-      } catch (error) {
-        toast.error(`Comment posted, but the notification could not be sent: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    },
-    onError: (error: Error) => toast.error(error.message),
-  })
-  const uploadAttachment = useMutation({
-    mutationFn: async (file: File) => {
-      if (!ticket.data || !profile?.id) throw new Error('Your ticket session is unavailable.')
-      const storagePath = `${ticket.data.id}/${profile.id}/${crypto.randomUUID()}-${file.name}`
-      const { error: uploadError } = await supabase.storage
-        .from('ticket-attachments')
-        .upload(storagePath, file, { contentType: file.type || undefined })
-      if (uploadError) throw uploadError
-      const { error: metadataError } = await supabase.from('ticket_attachments').insert({
-        ticket_id: ticket.data.id,
-        storage_path: storagePath,
-        file_name: file.name,
-      })
-      if (metadataError) {
-        const { error: cleanupError } = await supabase.storage.from('ticket-attachments').remove([storagePath])
-        if (cleanupError) {
-          throw new Error(`${metadataError.message} (Also failed to remove uploaded file: ${cleanupError.message})`)
-        }
-        throw metadataError
-      }
-    },
-    onSuccess: () => {
-      toast.success('Attachment uploaded.')
-      void refreshTicket()
-    },
-    onError: (error: Error) => toast.error(error.message),
-  })
   const lifecycleAction = useMutation({
     mutationFn: async ({ action, remark }: { action: 'Submit' | 'Close' | 'Reopen'; remark?: string }) => {
       if (!ticket.data) throw new Error('Ticket is unavailable.')
@@ -542,11 +358,6 @@ export default function TicketDetailPage() {
     onError: (error: Error) => toast.error(error.message),
   })
 
-  function submitComment(event: FormEvent) {
-    event.preventDefault()
-    addComment.mutate()
-  }
-
   if (ticket.isLoading) return <section className="card">Loading ticket...</section>
   if (ticket.isError) {
     return (
@@ -627,75 +438,7 @@ export default function TicketDetailPage() {
         </div>
       </section>
 
-      {canViewWorkLogs && (
-        <section className="card">
-          <h2>Work log</h2>
-          {workLogs.isError && <div className="banner error" role="alert">Could not load work logs: {workLogs.error.message}</div>}
-          <form className="grid-form" onSubmit={(event) => { event.preventDefault(); addWorkLog.mutate() }}>
-            <label className="full">
-              <span className="field-caption">Add a work log note</span>
-              <textarea value={workLogNote} onChange={(event) => setWorkLogNote(event.target.value)} required rows={3} />
-            </label>
-            <div className="actions full">
-              <button type="submit" disabled={!workLogNote.trim() || addWorkLog.isPending}>{addWorkLog.isPending ? 'Saving...' : 'Add work log'}</button>
-            </div>
-          </form>
-          <div className="ticket-entry-list">
-            {workLogs.data?.map((entry) => (
-              <article className="ticket-entry" key={entry.id}>
-                <div><strong>{entry.author_name}</strong><time>{formatTimestamp(entry.logged_at)}</time></div>
-                <p>{entry.note}</p>
-              </article>
-            ))}
-            {!workLogs.isLoading && !workLogs.isError && workLogs.data?.length === 0 && <p className="muted small">No work log entries.</p>}
-          </div>
-        </section>
-      )}
-
-      <section className="card">
-        <h2>Comments</h2>
-        {comments.isError && <div className="banner error" role="alert">Could not load comments: {comments.error.message}</div>}
-        <div className="ticket-entry-list">
-          {comments.data?.map((entry) => (
-            <article className="ticket-entry" key={entry.id}>
-              <div><strong>{entry.author_name}</strong><time>{formatTimestamp(entry.created_at)}</time></div>
-              <p>{entry.comment}</p>
-            </article>
-          ))}
-          {!comments.isLoading && !comments.isError && comments.data?.length === 0 && <p className="muted small">No comments yet.</p>}
-        </div>
-        <form className="grid-form" onSubmit={submitComment}>
-          <label className="full">
-            <span className="field-caption">Add a comment</span>
-            <textarea value={comment} onChange={(event) => setComment(event.target.value)} required rows={3} />
-          </label>
-          <div className="actions full">
-            <button type="submit" disabled={!comment.trim() || addComment.isPending}>{addComment.isPending ? 'Posting...' : 'Post comment'}</button>
-          </div>
-        </form>
-      </section>
-
-      <section className="card">
-        <h2>Attachments</h2>
-        {attachments.isError && <div className="banner error" role="alert">Could not load attachments: {attachments.error.message}</div>}
-        <div className="ticket-attachments">
-          {attachments.data?.map((attachment) => (
-            <a key={attachment.id} href={attachment.download_url} target="_blank" rel="noopener noreferrer" className="link">
-              {attachment.file_name}
-            </a>
-          ))}
-          {!attachments.isLoading && !attachments.isError && attachments.data?.length === 0 && <p className="muted small">No attachments.</p>}
-        </div>
-        <label className="ticket-upload">
-          <span className="field-caption">Upload attachment</span>
-          <input type="file" onChange={(event) => {
-            const file = event.target.files?.[0]
-            if (file) uploadAttachment.mutate(file)
-            event.target.value = ''
-          }} disabled={uploadAttachment.isPending} />
-        </label>
-        {uploadAttachment.isPending && <p className="muted small">Uploading attachment...</p>}
-      </section>
+      <TicketChat ticketId={ticket.data.id} />
 
       {(canSubmit || canReview || canCancel) && (
         <section className="card">
