@@ -243,7 +243,7 @@ export default function UserForm({ employee, onClose }: Props) {
               ) : projects.isError || authorizedProjectQuery.isError ? (
                 <div className='banner error' role='alert'>Could not load authorized projects.</div>
               ) : projects.data?.length ? (
-                <div className='check-list'>
+                <div className='check-list authorized-project-list'>
                   {projects.data.map((project) => (
                     <label key={project.id} className='check-item'>
                       <input

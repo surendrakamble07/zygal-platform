@@ -12,6 +12,10 @@ import {
 import Avatar from "./Avatar";
 import TicketNotifications from "./TicketNotifications";
 import { useToast } from "./ToastProvider";
+import SiteAutocomplete, {
+  type SiteAutocompleteOption,
+} from "./SiteAutocomplete";
+import { useEngineers } from "../lib/job-queries";
 
 type BreakType = "Lunch" | "Tea";
 
@@ -65,6 +69,7 @@ export default function Layout() {
   const { profile, signOut } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const engineersQuery = useEngineers();
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     document.documentElement.dataset.theme === "dark" ? "dark" : "light",
@@ -73,6 +78,8 @@ export default function Layout() {
   const [startRemark, setStartRemark] = useState("");
   const [busyModalOpen, setBusyModalOpen] = useState(false);
   const [availabilityRemark, setAvailabilityRemark] = useState("");
+  const [busySite, setBusySite] = useState<SiteAutocompleteOption | null>(null);
+  const [busyEngineerId, setBusyEngineerId] = useState("");
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -230,6 +237,8 @@ export default function Layout() {
     },
     onSuccess: (row) => {
       setAvailabilityRemark("");
+      setBusySite(null);
+      setBusyEngineerId("");
       setBusyModalOpen(false);
       toast.success(row.status === "Busy" ? "Availability updated to Busy." : "You are now marked Free.");
       queryClient.setQueryData([AVAILABILITY_QUERY, profile?.id], row);
@@ -294,6 +303,8 @@ export default function Layout() {
       if (event.key === "Escape" && !updateAvailability.isPending) {
         setBusyModalOpen(false);
         setAvailabilityRemark("");
+        setBusySite(null);
+        setBusyEngineerId("");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -466,6 +477,8 @@ export default function Layout() {
                   <button type="button" role="menuitem" className="profile-menu-action" disabled={availabilityQuery.isLoading || availabilityQuery.isError || updateAvailability.isPending} onClick={() => {
                     setProfileMenuOpen(false);
                     setAvailabilityRemark("");
+                    setBusySite(null);
+                    setBusyEngineerId("");
                     setBusyModalOpen(true);
                   }}>
                     <span className="profile-action-icon profile-action-icon-orange"><Icon name="activity" size={17} /></span>
@@ -598,15 +611,41 @@ export default function Layout() {
           >
             <h2 id="availability-confirmation-title">Mark yourself Busy?</h2>
             <p>Your availability and remark will be visible to the team.</p>
+            <SiteAutocomplete
+              label="Site (optional)"
+              selectedSite={busySite}
+              onSelect={setBusySite}
+              disabled={updateAvailability.isPending}
+            />
             <label>
-              Why are you busy? (required)
+              Engineer (optional)
+              <select
+                value={busyEngineerId}
+                onChange={(event) => setBusyEngineerId(event.target.value)}
+                disabled={updateAvailability.isPending}
+              >
+                <option value="">No engineer selected</option>
+                {engineersQuery.data
+                  ?.filter((engineer) => engineer.is_active)
+                  .map((engineer) => (
+                    <option key={engineer.id} value={engineer.id}>
+                      {engineer.full_name}
+                    </option>
+                  ))}
+              </select>
+              {engineersQuery.isError && (
+                <span className="hint bad" role="alert">
+                  Could not load engineers. You can still mark yourself Busy without one.
+                </span>
+              )}
+            </label>
+            <label>
+              Additional context <span className="field-optional">Optional</span>
               <textarea
                 rows={4}
-                required
-                placeholder="On a call with..."
+                placeholder="Add any other context"
                 value={availabilityRemark}
                 onChange={(event) => setAvailabilityRemark(event.target.value)}
-                aria-required="true"
                 disabled={updateAvailability.isPending}
               />
             </label>
@@ -618,19 +657,34 @@ export default function Layout() {
                 onClick={() => {
                   setBusyModalOpen(false);
                   setAvailabilityRemark("");
+                  setBusySite(null);
+                  setBusyEngineerId("");
                 }}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={updateAvailability.isPending || !availabilityRemark.trim()}
-                onClick={() =>
+                disabled={updateAvailability.isPending}
+                onClick={() => {
+                  const selectedEngineer = engineersQuery.data?.find(
+                    (engineer) => engineer.id === busyEngineerId,
+                  );
+                  const details = [
+                    busySite
+                      ? `Site: ${busySite.branch_code} (${busySite.project_name})`
+                      : "",
+                    selectedEngineer ? `Engineer: ${selectedEngineer.full_name}` : "",
+                  ].filter(Boolean);
+                  const context = availabilityRemark.trim();
+                  const remark = details.length
+                    ? `${details.join(", ")}${context ? ` — ${context}` : ""}`
+                    : context || null;
                   updateAvailability.mutate({
                     status: "Busy",
-                    remark: availabilityRemark.trim(),
-                  })
-                }
+                    remark,
+                  });
+                }}
               >
                 {updateAvailability.isPending ? "Updating..." : "Confirm"}
               </button>

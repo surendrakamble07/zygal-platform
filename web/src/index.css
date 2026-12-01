@@ -3204,9 +3204,105 @@ textarea {
   padding: 0;
   accent-color: var(--zy-blue);
 }
+.authorized-project-list .check-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.authorized-project-list .check-item > span {
+  order: 0;
+  flex: 1;
+  min-width: 0;
+}
+.authorized-project-list .check-item > input[type="checkbox"] {
+  order: 1;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--zy-blue);
+}
 @media (max-width: 600px) {
   .ticket-site-picker-toolbar {
     align-items: stretch;
     flex-direction: column;
   }
+}
+.site-autocomplete {
+  position: relative;
+  min-width: 0;
+}
+.site-autocomplete-selected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.site-autocomplete-clear {
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--zy-blue);
+  font-size: 0.85em;
+}
+.site-autocomplete-results {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  left: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 8px 20px rgb(15 23 42 / 14%);
+}
+.site-autocomplete-results button {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.site-autocomplete-results button:last-child {
+  border-bottom: 0;
+}
+.site-autocomplete-results button:hover,
+.site-autocomplete-results button:focus-visible {
+  background: var(--hover);
+}
+.site-autocomplete-results button span {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.activity-site-list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.activity-site-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.activity-site-list li > span {
+  min-width: 0;
 }

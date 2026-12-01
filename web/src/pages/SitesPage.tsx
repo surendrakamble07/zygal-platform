@@ -29,6 +29,40 @@ import { useToast } from '../components/ToastProvider'
 const PAGE_SIZE = 25
 const MAX_UPLOAD_BYTES = 55 * 1024 * 1024
 const REQUIRED_SITE_HEADERS = ['Project Name', 'Branch Code', 'Branch Name', 'State'] as const
+const SITE_EXPORT_HEADERS = [
+  'Site ID',
+  'Project',
+  'Branch Code',
+  'Branch Name',
+  'Project Type',
+  'State',
+  'Latitude',
+  'Longitude',
+  'Status',
+  'Test Data',
+]
+
+function uniqueSheetName(projectName: string, usedNames: Set<string>): string {
+  const base = [...projectName]
+    .map((character) =>
+      '[]:*?/\\'.includes(character) || character.charCodeAt(0) < 32
+        ? ' '
+        : character,
+    )
+    .join('')
+    .replace(/^'+|'+$/g, '')
+    .trim()
+    .slice(0, 31) || 'Project'
+  let name = base
+  let suffix = 2
+  while (usedNames.has(name.toLocaleLowerCase())) {
+    const ending = ` (${suffix})`
+    name = `${base.slice(0, 31 - ending.length)}${ending}`
+    suffix += 1
+  }
+  usedNames.add(name.toLocaleLowerCase())
+  return name
+}
 
 interface SiteImportRow extends SiteImportPreviewRow {
   projectId: string
@@ -135,6 +169,7 @@ export default function SitesPage() {
   const [adding, setAdding] = useState(false)
   const [preparingPreview, setPreparingPreview] = useState(false)
   const [importingSites, setImportingSites] = useState(false)
+  const [exportingSites, setExportingSites] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [siteImportPreview, setSiteImportPreview] = useState<SiteImportPreviewData | null>(null)
   const siteUploadInput = useRef<HTMLInputElement>(null)
@@ -172,6 +207,104 @@ export default function SitesPage() {
       XLSX.writeFile(workbook, 'zygal-sites-template.xlsx')
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Could not create the Excel template.')
+    }
+  }
+
+  async function downloadSitesByProject() {
+    setExportingSites(true)
+    try {
+      if (projects.isError) throw new Error('Could not load projects for the export.')
+      if (types.isError) throw new Error('Could not load project types for the export.')
+      if (!projects.data || !types.data) {
+        throw new Error('Wait for project data to finish loading, then try again.')
+      }
+
+      const allSites: Site[] = []
+      for (let offset = 0; ; offset += 1000) {
+        let query = supabase
+          .from('sites')
+          .select('id, project_id, project_type_id, branch_code, branch_name, state, latitude, longitude, status, is_dummy')
+          .is('deleted_at', null)
+        if (isAdmin && dummyFilter !== 'all') {
+          query = query.eq('is_dummy', dummyFilter === 'test')
+        }
+        const { data, error } = await query
+          .order('project_id')
+          .order('branch_code')
+          .range(offset, offset + 999)
+        if (error) throw error
+        allSites.push(...((data ?? []) as Site[]))
+        if (!data || data.length < 1000) break
+      }
+
+      const projectNames = new Map(projects.data.map((project) => [project.id, project.name]))
+      const typeNames = new Map(types.data.map((type) => [type.id, type.name]))
+      const rowsByProject = new Map<string, (string | number)[][]>()
+      for (const project of projects.data) rowsByProject.set(project.id, [])
+
+      for (const site of allSites) {
+        const projectName = projectNames.get(site.project_id) ?? 'Unknown project'
+        if (!rowsByProject.has(site.project_id)) {
+          projectNames.set(site.project_id, projectName)
+          rowsByProject.set(site.project_id, [])
+        }
+        const projectRows = rowsByProject.get(site.project_id) ?? []
+        projectRows.push([
+          site.id,
+          projectName,
+          site.branch_code,
+          site.branch_name ?? '',
+          site.project_type_id ? typeNames.get(site.project_type_id) ?? '' : '',
+          site.state ?? '',
+          site.latitude ?? '',
+          site.longitude ?? '',
+          site.status,
+          site.is_dummy ? 'Yes' : 'No',
+        ])
+        rowsByProject.set(site.project_id, projectRows)
+      }
+
+      const XLSX = await import('xlsx')
+      const workbook = XLSX.utils.book_new()
+      const usedNames = new Set<string>()
+      for (const [projectId, rows] of rowsByProject) {
+        const worksheet = XLSX.utils.aoa_to_sheet([SITE_EXPORT_HEADERS, ...rows])
+        worksheet['!cols'] = [
+          { wch: 38 },
+          { wch: 24 },
+          { wch: 22 },
+          { wch: 28 },
+          { wch: 22 },
+          { wch: 18 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 12 },
+        ]
+        if (worksheet['!ref']) worksheet['!autofilter'] = { ref: worksheet['!ref'] }
+        XLSX.utils.book_append_sheet(
+          workbook,
+          worksheet,
+          uniqueSheetName(projectNames.get(projectId) ?? 'Unknown project', usedNames),
+        )
+      }
+
+      if (workbook.SheetNames.length === 0) {
+        XLSX.utils.book_append_sheet(
+          workbook,
+          XLSX.utils.aoa_to_sheet([SITE_EXPORT_HEADERS]),
+          'Sites',
+        )
+      }
+      XLSX.writeFile(
+        workbook,
+        `zygal-sites-by-project-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      )
+      toast.success(`Downloaded ${allSites.length} sites across ${workbook.SheetNames.length} project sheets.`)
+    } catch (error) {
+      toast.error(`Could not download sites: ${getImportErrorMessage(error)}`)
+    } finally {
+      setExportingSites(false)
     }
   }
 
@@ -569,6 +702,14 @@ export default function SitesPage() {
           description="Manage sites and their project details."
           actions={
             <>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void downloadSitesByProject()}
+                disabled={exportingSites || projects.isLoading || types.isLoading}
+              >
+                {exportingSites ? 'Preparing Excel...' : 'Download all sites (Excel)'}
+              </button>
               {isAdmin && (
                 <>
                   <input

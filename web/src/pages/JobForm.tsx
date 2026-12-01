@@ -8,7 +8,6 @@ import {
   useHandoverStatuses,
   useMaterialItems,
   useMaterialProblems,
-  useSiteByCode,
   useSupportUsers,
   useVendorTypes,
 } from "../lib/job-queries";
@@ -24,6 +23,9 @@ import {
 import type { Device } from "../lib/device-types";
 import type { Job } from "../lib/job-types";
 import JobTestingFields from "../components/JobTestingFields";
+import SiteAutocomplete, {
+  type SiteAutocompleteOption,
+} from "../components/SiteAutocomplete";
 import { useToast } from "../components/ToastProvider";
 
 interface Props {
@@ -159,7 +161,35 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
 
   const [jobDate, setJobDate] = useState(job?.job_date ?? todayStr());
   const [callType, setCallType] = useState(job?.call_type ?? "");
-  const [branchCode, setBranchCode] = useState("");
+  const isActivityEntry = !job && callType === "Activity";
+  const [activitySites, setActivitySites] = useState<SiteAutocompleteOption[]>([]);
+  const [siteSelection, setSiteSelection] =
+    useState<SiteAutocompleteOption | null | undefined>(undefined);
+  const existingSite = useQuery({
+    queryKey: ["job-form-existing-site", job?.site_id],
+    enabled: !!job?.site_id,
+    queryFn: async () => {
+      if (!job?.site_id) return null;
+      const { data, error } = await supabase
+        .from("sites")
+        .select(
+          "id, branch_code, branch_name, project:projects!sites_project_id_fkey(name)",
+        )
+        .eq("id", job.site_id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return {
+        id: data.id as string,
+        branch_code: data.branch_code as string,
+        branch_name: data.branch_name as string | null,
+        project_name: data.project?.[0]?.name ?? "Unknown project",
+      } satisfies SiteAutocompleteOption;
+    },
+  });
+  const selectedSite = siteSelection === undefined
+    ? existingSite.data ?? null
+    : siteSelection;
   const [callTakenBy, setCallTakenBy] = useState(
     job?.call_taken_by ?? profile?.id ?? "",
   );
@@ -203,30 +233,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
   const showMaterialIssueBlock =
     handoverStatus === "Pending" && PENDING_FINAL_STATUSES.has(finalStatus);
 
-  useEffect(() => {
-    if (!job) return;
-    let cancelled = false;
-    supabase
-      .from("sites")
-      .select("branch_code")
-      .eq("id", job.site_id)
-      .maybeSingle()
-      .then(({ data, error: lookupError }) => {
-        if (lookupError) {
-          setError(
-            "Could not load the job's site. Please close and reopen the form.",
-          );
-          return;
-        }
-        if (!cancelled && data) setBranchCode(data.branch_code);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [job]);
-
-  const lookupCode = useSiteByCode(branchCode);
-  const siteId = lookupCode.data?.id ?? "";
+  const siteId = selectedSite?.id ?? "";
   const siteDetails = useQuery({
     queryKey: ["job-form-site-details", siteId],
     enabled: !!siteId,
@@ -419,8 +426,111 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  async function saveEngineerRecord(): Promise<string | null> {
+    const cleanName = engineerName.trim();
+    const cleanNumber = engineerNumber.trim();
+    const cleanVendor = engineerVendor.trim();
+    if (!cleanName && cleanNumber) {
+      throw new JobFormValidationError(
+        "Enter the engineer's name when providing an engineer number.",
+      );
+    }
+    if (!cleanName) return null;
+
+    const existingEngineer = engineers.data?.find(
+      (engineer) =>
+        engineer.full_name.trim().toLocaleLowerCase()
+        === cleanName.toLocaleLowerCase(),
+    );
+    if (existingEngineer) {
+      const updates: Record<string, string | null> = {};
+      if (
+        engineerNumberDraft !== null
+        && existingEngineer.phone !== (cleanNumber || null)
+      ) {
+        updates.phone = cleanNumber || null;
+      }
+      if (
+        engineerVendorSelection !== null
+        && (existingEngineer.vendor ?? null) !== (cleanVendor || null)
+      ) {
+        updates.vendor = cleanVendor || null;
+      }
+      if (Object.keys(updates).length) {
+        const { error: updateError } = await supabase
+          .from("engineers")
+          .update(updates)
+          .eq("id", existingEngineer.id);
+        if (updateError) throw updateError;
+      }
+      return existingEngineer.id;
+    }
+
+    const { data, error: insertError } = await supabase
+      .from("engineers")
+      .insert({
+        full_name: cleanName,
+        phone: cleanNumber || null,
+        vendor: cleanVendor || null,
+      })
+      .select("id")
+      .single();
+    if (insertError) throw insertError;
+    await qc.invalidateQueries({ queryKey: ["job-form-engineers"] });
+    return data.id;
+  }
+
+  function jobInsertRow(
+    targetSiteId: string,
+    engineerId: string | null,
+    statuses: { handoverStatus: string; finalStatus: string },
+  ) {
+    return {
+      job_date: jobDate,
+      call_type: callType,
+      site_id: targetSiteId,
+      call_taken_by: callTakenBy,
+      engineer_id: engineerId,
+      handover_status: statuses.handoverStatus,
+      final_status: statuses.finalStatus,
+      remark: remark.trim(),
+    };
+  }
+
   const save = useMutation({
     mutationFn: async () => {
+      if (isActivityEntry) {
+        if (!activitySites.length) {
+          throw new JobFormValidationError("Select at least one site for this activity.");
+        }
+        if (!callTakenBy) {
+          throw new JobFormValidationError("Choose who took the activity.");
+        }
+        const savedEngineerId = await saveEngineerRecord();
+        const activityStatuses = {
+          handoverStatus: "Done",
+          finalStatus: "Completed",
+        };
+        const { data, error: insertError } = await supabase
+          .from("jobs")
+          .insert(activitySites.map((site) =>
+            jobInsertRow(site.id, savedEngineerId, activityStatuses)
+          ))
+          .select("id, site_id");
+        if (insertError) throw insertError;
+        const rows = data ?? [];
+        if (rows.length !== activitySites.length) {
+          throw new Error(
+            `Activity was saved for ${rows.length} of ${activitySites.length} selected sites.`,
+          );
+        }
+        return {
+          jobId: rows[0].id as string,
+          activityCount: rows.length,
+          siteIds: rows.map((row) => row.site_id as string),
+        };
+      }
+
       if (!siteId || !siteDetails.data || siteDetails.data.id !== siteId) {
         throw new JobFormValidationError(
           "Wait for the selected site's details to finish loading.",
@@ -501,59 +611,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         );
       }
 
-      const cleanEngineerName = engineerName.trim();
-      const cleanEngineerNumber = engineerNumber.trim();
-      const cleanEngineerVendor = engineerVendor.trim();
-      if (!cleanEngineerName && cleanEngineerNumber) {
-        throw new JobFormValidationError(
-          "Enter the engineer's name when providing an engineer number.",
-        );
-      }
-
-      let savedEngineerId: string | null = null;
-      if (cleanEngineerName) {
-        const existingEngineer = engineers.data?.find(
-          (engineer) =>
-            engineer.full_name.trim().toLocaleLowerCase()
-            === cleanEngineerName.toLocaleLowerCase(),
-        );
-        if (existingEngineer) {
-          savedEngineerId = existingEngineer.id;
-          const engineerUpdates: Record<string, string | null> = {};
-          if (
-            engineerNumberDraft !== null
-            && existingEngineer.phone !== (cleanEngineerNumber || null)
-          ) {
-            engineerUpdates.phone = cleanEngineerNumber || null;
-          }
-          if (
-            engineerVendorSelection !== null
-            && (existingEngineer.vendor ?? null) !== (cleanEngineerVendor || null)
-          ) {
-            engineerUpdates.vendor = cleanEngineerVendor || null;
-          }
-          if (Object.keys(engineerUpdates).length > 0) {
-            const { error: engineerError } = await supabase
-              .from("engineers")
-              .update(engineerUpdates)
-              .eq("id", existingEngineer.id);
-            if (engineerError) throw engineerError;
-          }
-        } else {
-          const { data, error: engineerError } = await supabase
-            .from("engineers")
-            .insert({
-              full_name: cleanEngineerName,
-              phone: cleanEngineerNumber || null,
-              vendor: cleanEngineerVendor || null,
-            })
-            .select("id")
-            .single();
-          if (engineerError) throw engineerError;
-          savedEngineerId = data.id;
-          await qc.invalidateQueries({ queryKey: ["job-form-engineers"] });
-        }
-      }
+      const savedEngineerId = await saveEngineerRecord();
 
       const currentSite = siteDetails.data;
       const sitePatch = {
@@ -583,16 +641,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       if (!savedJobId) {
         const { data, error: insertError } = await supabase
           .from("jobs")
-          .insert({
-            job_date: jobDate,
-            call_type: callType,
-            site_id: siteId,
-            call_taken_by: callTakenBy,
-            engineer_id: savedEngineerId,
-            handover_status: handoverStatus,
-            final_status: finalStatus,
-            remark: remark.trim(),
-          })
+          .insert(jobInsertRow(siteId, savedEngineerId, {
+            handoverStatus,
+            finalStatus,
+          }))
           .select("id")
           .single();
         if (insertError) throw insertError;
@@ -601,16 +653,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       } else {
         const { data: updatedRows, error: updateError } = await supabase
           .from("jobs")
-          .update({
-            job_date: jobDate,
-            call_type: callType,
-            site_id: siteId,
-            call_taken_by: callTakenBy,
-            engineer_id: savedEngineerId,
-            handover_status: handoverStatus,
-            final_status: finalStatus,
-            remark: remark.trim(),
-          })
+          .update(jobInsertRow(siteId, savedEngineerId, {
+            handoverStatus,
+            finalStatus,
+          }))
           .eq("id", savedJobId)
           .select("id");
         if (updateError) {
@@ -742,20 +788,27 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         }
       }
 
-      return savedJobId;
+      return { jobId: savedJobId, activityCount: 0, siteIds: [siteId] };
     },
-    onSuccess: (id) => {
+    onSuccess: (result) => {
       setUploadingSimPhoto(false);
       void qc.invalidateQueries({ queryKey: ["jobs"] });
-      void qc.invalidateQueries({ queryKey: ["site", siteId] });
+      for (const savedSiteId of result.siteIds) {
+        void qc.invalidateQueries({ queryKey: ["site", savedSiteId] });
+        void qc.invalidateQueries({ queryKey: ["devices", "by-site", savedSiteId] });
+      }
       void qc.invalidateQueries({ queryKey: ["sites"] });
-      void qc.invalidateQueries({ queryKey: ["devices", "by-site", siteId] });
-      void qc.invalidateQueries({ queryKey: ["job", id] });
-      void qc.invalidateQueries({ queryKey: ["job-materials", id] });
+      void qc.invalidateQueries({ queryKey: ["job", result.jobId] });
+      void qc.invalidateQueries({ queryKey: ["job-materials", result.jobId] });
+      if (result.activityCount) {
+        toast.success(`Activity logged for ${result.activityCount} sites.`);
+        onClose();
+        return;
+      }
       toast.success(job ? "Job details saved." : "Your job has been submitted successfully!", {
         celebration: !job,
       });
-      if (!job) onSaved?.(id);
+      if (!job) onSaved?.(result.jobId);
       onClose();
     },
     onError: (err) => {
@@ -773,19 +826,34 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
     const hasEngineerName = !!engineerName.trim();
     const hasEngineerNumber = !!engineerNumber.trim();
     const hasRemark = !!remark.trim();
-    setEngineerNameError(hasEngineerName ? "" : "Engineer name is required.");
-    setEngineerNumberError(hasEngineerNumber ? "" : "Engineer number is required.");
-    setRemarkError(hasRemark ? "" : "Site Remark is required.");
-    if (!hasEngineerName || !hasEngineerNumber || !hasRemark) return;
+    setEngineerNameError(
+      !isActivityEntry && !hasEngineerName ? "Engineer name is required." : "",
+    );
+    setEngineerNumberError(
+      !isActivityEntry && !hasEngineerNumber ? "Engineer number is required." : "",
+    );
+    setRemarkError(hasRemark ? "" : "Remark is required.");
+    if (
+      (!isActivityEntry && (!hasEngineerName || !hasEngineerNumber))
+      || !hasRemark
+    ) return;
 
     if (!jobDate) return setError("Pick the job date.");
     if (!callType) return setError("Choose a call type.");
-    if (!branchCode.trim()) return setError("Enter the Branch Code.");
-    if (lookupCode.isError)
-      return setError("Could not check this Branch Code. Please try again.");
-    if (!siteId)
+    if (isActivityEntry) {
+      if (!activitySites.length) {
+        return setError("Add at least one site for this activity.");
+      }
+      if (!callTakenBy) return setError("Choose who recorded the activity.");
+      if (!hasEngineerName && hasEngineerNumber) {
+        return setError("Enter the engineer's name when providing an engineer number.");
+      }
+      save.mutate();
+      return;
+    }
+    if (!selectedSite)
       return setError(
-        "No site found for this Branch Code. Add the site first, under Sites.",
+        "No matching site — add it under Sites first.",
       );
     if (!siteReady)
       return setError(
@@ -847,24 +915,28 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       type.project_id === siteValues?.projectId &&
       (type.is_active || type.id === siteValues?.projectTypeId),
   );
-  const loading =
-    callTypes.isLoading ||
-    handoverStatuses.isLoading ||
-    finalStatuses.isLoading ||
-    materialItems.isLoading ||
-    materialProblems.isLoading ||
-    engineers.isLoading ||
-    support.isLoading ||
-    projectTypes.isLoading;
-  const lookupError =
-    callTypes.isError ||
-    handoverStatuses.isError ||
-    finalStatuses.isError ||
-    materialItems.isError ||
-    materialProblems.isError ||
-    engineers.isError ||
-    support.isError ||
-    projectTypes.isError;
+  const loading = isActivityEntry
+    ? callTypes.isLoading || engineers.isLoading || support.isLoading
+    : callTypes.isLoading ||
+      handoverStatuses.isLoading ||
+      finalStatuses.isLoading ||
+      materialItems.isLoading ||
+      materialProblems.isLoading ||
+      engineers.isLoading ||
+      support.isLoading ||
+      projectTypes.isLoading ||
+      existingSite.isLoading;
+  const lookupError = isActivityEntry
+    ? callTypes.isError || engineers.isError || support.isError
+    : callTypes.isError ||
+      handoverStatuses.isError ||
+      finalStatuses.isError ||
+      materialItems.isError ||
+      materialProblems.isError ||
+      engineers.isError ||
+      support.isError ||
+      projectTypes.isError ||
+      existingSite.isError;
   return (
     <div
       className="modal-backdrop"
@@ -910,7 +982,13 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                   <select
                     aria-required="true"
                     value={callType}
-                    onChange={(e) => setCallType(e.target.value)}
+                    onChange={(e) => {
+                      const nextCallType = e.target.value;
+                      setCallType(nextCallType);
+                      if (nextCallType !== "Activity") setActivitySites([]);
+                      setEngineerNameError("");
+                      setEngineerNumberError("");
+                    }}
                   >
                     <option value="">Select call type</option>
                     {callTypes.data?.map((call) => (
@@ -920,28 +998,57 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                     ))}
                   </select>
                 </label>
-                <label>
-                  <span className="field-caption">
-                    Branch code <span className="field-required">*</span>
-                  </span>
-                  <input
-                    aria-required="true"
-                    value={branchCode}
-                    onChange={(e) => setBranchCode(e.target.value)}
-                    placeholder="e.g. 740_Bangarapete"
+                {isActivityEntry ? (
+                  <div className="full activity-sites">
+                    <SiteAutocomplete
+                      label="Add sites for this activity"
+                      selectedSite={null}
+                      onSelect={(site) => {
+                        if (!site) return;
+                        setActivitySites((current) =>
+                          current.some((selected) => selected.id === site.id)
+                            ? current
+                            : [...current, site],
+                        );
+                        setError("");
+                      }}
+                      disabled={save.isPending}
+                      clearAfterSelect
+                    />
+                    {activitySites.length > 0 && (
+                      <ul className="activity-site-list">
+                        {activitySites.map((site) => (
+                          <li key={site.id}>
+                            <span>
+                              <strong>{site.branch_code}</strong>
+                              {" — "}{site.branch_name || "Unnamed site"}
+                              {" · "}{site.project_name}
+                            </span>
+                            <button
+                              type="button"
+                              className="link"
+                              aria-label={`Remove ${site.branch_code}`}
+                              disabled={save.isPending}
+                              onClick={() => setActivitySites((current) =>
+                                current.filter((selected) => selected.id !== site.id)
+                              )}
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : (
+                  <SiteAutocomplete
+                    label="Branch code"
+                    required
+                    selectedSite={selectedSite}
+                    onSelect={setSiteSelection}
+                    disabled={save.isPending}
                   />
-                  {branchCode.trim() && (
-                    <span className={siteId ? "hint ok" : "hint bad"}>
-                      {lookupCode.isFetching
-                        ? "Looking up site..."
-                        : lookupCode.isError
-                          ? "Could not check this Branch Code. Please try again."
-                          : siteId
-                            ? `Found: ${lookupCode.data?.branch_name ?? "site"}`
-                            : "Not found. Add this site under Sites first."}
-                    </span>
-                  )}
-                </label>
+                )}
                 <label>
                   <span className="field-caption">
                     Call taken by <span className="field-required">*</span>
@@ -961,7 +1068,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                 </label>
                 <label>
                   <span className="field-caption">
-                    Engineer Name <span className="field-required">*</span>
+                    Engineer Name{" "}
+                    {isActivityEntry
+                      ? <span className="field-optional">Optional</span>
+                      : <span className="field-required">*</span>}
                   </span>
                   <input
                     list="job-form-engineer-names"
@@ -972,7 +1082,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                       if (e.target.value.trim()) setEngineerNameError("");
                     }}
                     placeholder="Type engineer name"
-                    aria-required="true"
+                    aria-required={!isActivityEntry}
                     aria-invalid={!!engineerNameError}
                   />
                   {engineerNameError && <span className="hint bad" role="alert">{engineerNameError}</span>}
@@ -984,7 +1094,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                 </label>
                 <label>
                   <span className="field-caption">
-                    Engineer number <span className="field-required">*</span>
+                    Engineer number{" "}
+                    {isActivityEntry
+                      ? <span className="field-optional">Optional</span>
+                      : <span className="field-required">*</span>}
                   </span>
                   <input
                     type="tel"
@@ -994,7 +1107,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                       if (e.target.value.trim()) setEngineerNumberError("");
                     }}
                     placeholder="Type engineer number"
-                    aria-required="true"
+                    aria-required={!isActivityEntry}
                     aria-invalid={!!engineerNumberError}
                   />
                   {engineerNumberError && <span className="hint bad" role="alert">{engineerNumberError}</span>}
@@ -1014,18 +1127,18 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
               </div>
             </fieldset>
 
-            {siteId && siteDetails.isError && (
+            {!isActivityEntry && siteId && siteDetails.isError && (
               <div className="banner error" role="alert">
                 Could not load this site's details. Please retry or use Sites.
               </div>
             )}
-            {siteId && !siteReady && !siteDetails.isError && (
+            {!isActivityEntry && siteId && !siteReady && !siteDetails.isError && (
               <div className="form-loading">
                 <span className="skeleton-bar" />
                 <span className="skeleton-bar" />
               </div>
             )}
-            {siteReady && (
+            {!isActivityEntry && siteReady && (
               <details className="form-section collapsible-form-section">
                 <summary>
                   Site details{" "}
@@ -1120,7 +1233,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
               </details>
             )}
 
-            {!job && (
+            {!job && !isActivityEntry && (
               <details className="form-section collapsible-form-section">
                 <summary>
                   Testing <span className="field-optional">Optional</span>
@@ -1134,6 +1247,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
               </details>
             )}
 
+            {!isActivityEntry && (
             <fieldset className="form-section">
               <legend>
                 Active device{" "}
@@ -1267,7 +1381,9 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                 </>
               )}
             </fieldset>
+            )}
 
+            {!isActivityEntry && (
             <fieldset className="form-section">
               <legend>Status and materials</legend>
               <div className="grid-form">
@@ -1433,10 +1549,12 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
               </div>
               )}
             </fieldset>
+            )}
 
             <label className="full">
               <span className="field-caption">
-                Site Remark <span className="field-required">*</span>
+                {isActivityEntry ? "Activity remark" : "Site Remark"}{" "}
+                <span className="field-required">*</span>
               </span>
               <textarea
                 rows={3}
@@ -1471,7 +1589,6 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                 disabled={
                   save.isPending ||
                   loading ||
-                  lookupCode.isFetching ||
                   (!!siteId && (siteDetails.isLoading || devices.isLoading))
                 }
               >
