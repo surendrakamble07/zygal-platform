@@ -5,6 +5,7 @@ import { useAuth } from '../auth/auth-context'
 import { callProvision } from '../lib/user-queries'
 import type { EmployeeRow, Role } from '../lib/user-types'
 import Icon from '../components/Icon'
+import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import StatusBadge from '../components/StatusBadge'
@@ -269,7 +270,9 @@ export default function UsersPage() {
             ? 'Loading active users...'
             : `${activeEmployeeCount.data ?? 0} active users`}
         actions={isAdmin && (
-          <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add employee</button>
+          <Button type="button" icon={<Icon name="plus" size={17} />} onClick={() => setAdding(true)}>
+            Add employee
+          </Button>
         )}
       />
       <OnlineNow />

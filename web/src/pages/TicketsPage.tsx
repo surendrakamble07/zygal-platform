@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import Pagination from '../components/Pagination'
@@ -15,6 +15,7 @@ import {
   createPageContext,
   isRecord,
   readPageContext,
+  usePersistedPageContext,
 } from '../lib/route-context'
 
 interface TicketProject {
@@ -241,16 +242,20 @@ export default function TicketsPage() {
     return () => window.clearTimeout(timer)
   }, [siteSearchInput])
   const selectedTicket = projectTickets.data?.find((ticket) => ticket.id === selectedTicketId)
-  const ticketListContext = createPageContext('tickets', {
-    projectId,
-    activeTab,
-    planType,
-    planDate,
-    selectedSites,
-    siteSearchInput,
-    siteSearch,
-    sitePage,
-  })
+  const ticketListContext = useMemo(
+    () => createPageContext('tickets', {
+      projectId,
+      activeTab,
+      planType,
+      planDate,
+      selectedSites,
+      siteSearchInput,
+      siteSearch,
+      sitePage,
+    }),
+    [projectId, activeTab, planType, planDate, selectedSites, siteSearchInput, siteSearch, sitePage],
+  )
+  usePersistedPageContext(ticketListContext)
   const assignTicket = useMutation({
     mutationFn: async () => {
       if (!selectedTicket || !selectedAssignee) throw new Error('Choose an employee.')

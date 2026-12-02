@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth/auth-context'
 import { jobsSelect, useCallTypes, useFinalStatuses, useHandoverStatuses, useVendorTypes, type JoinedJob } from '../lib/job-queries'
 import Icon from '../components/Icon'
+import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import StatusBadge from '../components/StatusBadge'
@@ -12,7 +13,13 @@ import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from 
 import Pagination from '../components/Pagination'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import type { JobTestingValues } from '../lib/job-testing'
-import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from '../lib/route-context'
+import {
+  createDetailNavigationState,
+  createPageContext,
+  isRecord,
+  readPageContext,
+  usePersistedPageContext,
+} from '../lib/route-context'
 import JobForm from './JobForm'
 import { useToast } from '../components/ToastProvider'
 
@@ -333,18 +340,22 @@ export default function JobsPage() {
   const rows = jobs.data?.rows ?? []
   const total = jobs.data?.total ?? 0
   const shownColumns = COLUMNS.filter((column) => visibleColumns.includes(column.id))
-  const jobListContext = createPageContext('jobs', {
-    page,
-    searchInput,
-    search,
-    callType,
-    handover,
-    finalStatus,
-    vendorType,
-    dateFrom,
-    dateTo,
-    dummyFilter,
-  })
+  const jobListContext = useMemo(
+    () => createPageContext('jobs', {
+      page,
+      searchInput,
+      search,
+      callType,
+      handover,
+      finalStatus,
+      vendorType,
+      dateFrom,
+      dateTo,
+      dummyFilter,
+    }),
+    [page, searchInput, search, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter],
+  )
+  usePersistedPageContext(jobListContext)
 
   function toggleColumn(columnId: string) {
     const next = visibleColumns.includes(columnId)
@@ -392,7 +403,9 @@ export default function JobsPage() {
                   </div>
                 )}
               </div>
-              <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />New job</button>
+              <Button type="button" icon={<Icon name="plus" size={17} />} onClick={() => setAdding(true)}>
+                New job
+              </Button>
             </>
           }
         />

@@ -6,6 +6,8 @@ import { useProjects, useProjectTypes, useStates } from '../lib/queries'
 import { useAuth } from '../auth/auth-context'
 import type { Site } from '../lib/types'
 import Icon from '../components/Icon'
+import Button from '../components/Button'
+import ActionMenu from '../components/ActionMenu'
 import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from '../components/TestDataControls'
@@ -22,7 +24,13 @@ import {
   resolveSiteImportState,
 } from '../lib/import/resolveSiteImportState.ts'
 import { STATE_ALIASES } from '../lib/import/stateAliases.ts'
-import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from '../lib/route-context'
+import {
+  createDetailNavigationState,
+  createPageContext,
+  isRecord,
+  readPageContext,
+  usePersistedPageContext,
+} from '../lib/route-context'
 import SiteForm from './SiteForm'
 import { useToast } from '../components/ToastProvider'
 
@@ -175,15 +183,19 @@ export default function SitesPage() {
   const siteUploadInput = useRef<HTMLInputElement>(null)
   const siteImportInProgress = useRef(false)
   const importCompleted = Boolean(siteImportPreview?.result)
-  const siteListContext = createPageContext('sites', {
-    page,
-    searchInput,
-    search,
-    projectId,
-    stateName,
-    status,
-    dummyFilter,
-  })
+  const siteListContext = useMemo(
+    () => createPageContext('sites', {
+      page,
+      searchInput,
+      search,
+      projectId,
+      stateName,
+      status,
+      dummyFilter,
+    }),
+    [page, searchInput, search, projectId, stateName, status, dummyFilter],
+  )
+  usePersistedPageContext(siteListContext)
 
   const toggleTestData = useMutation({
     mutationFn: async ({ id, is_dummy }: { id: string; is_dummy: boolean }) => {
@@ -702,14 +714,25 @@ export default function SitesPage() {
           description="Manage sites and their project details."
           actions={
             <>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => void downloadSitesByProject()}
-                disabled={exportingSites || projects.isLoading || types.isLoading}
-              >
-                {exportingSites ? 'Preparing Excel...' : 'Download all sites (Excel)'}
-              </button>
+              <ActionMenu
+                label="Download"
+                icon="download"
+                items={[
+                  {
+                    label: exportingSites ? 'Preparing Excel...' : 'Download all sites (Excel)',
+                    icon: 'download',
+                    disabled: exportingSites || projects.isLoading || types.isLoading,
+                    onSelect: () => void downloadSitesByProject(),
+                  },
+                  ...(isAdmin
+                    ? [{
+                        label: 'Download template',
+                        icon: 'file' as const,
+                        onSelect: () => void downloadSiteTemplate(),
+                      }]
+                    : []),
+                ]}
+              />
               {isAdmin && (
                 <>
                   <input
@@ -724,20 +747,24 @@ export default function SitesPage() {
                       if (file) void previewSiteFile(file)
                     }}
                   />
-                  <button
-                    type="button"
-                    className="secondary"
+                  <ActionMenu
+                    label="Upload"
+                    icon="upload"
                     disabled={preparingPreview || importingSites || importCompleted}
-                    onClick={() => siteUploadInput.current?.click()}
-                  >
-                    {preparingPreview ? 'Preparing preview...' : 'Preview sites (Excel)'}
-                  </button>
-                  <button type="button" className="link" disabled={preparingPreview || importingSites} onClick={() => void downloadSiteTemplate()}>
-                    Download template
-                  </button>
+                    items={[
+                      {
+                        label: preparingPreview ? 'Preparing preview...' : 'Preview sites (Excel)',
+                        icon: 'view',
+                        disabled: preparingPreview || importingSites || importCompleted,
+                        onSelect: () => siteUploadInput.current?.click(),
+                      },
+                    ]}
+                  />
                 </>
               )}
-              <button type="button" onClick={() => setAdding(true)}><Icon name="plus" size={17} />Add site</button>
+              <Button type="button" icon={<Icon name="plus" size={17} />} onClick={() => setAdding(true)}>
+                Add site
+              </Button>
             </>
           }
         />

@@ -18,6 +18,8 @@ import {
 } from '../lib/report-queries'
 import { downloadCsv } from '../lib/csv'
 import StatusBadge from '../components/StatusBadge'
+import Button from '../components/Button'
+import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
 import Pagination from '../components/Pagination'
@@ -208,9 +210,15 @@ export default function ReportsPage() {
         title="Reports"
         description="Review job, hardware, and productivity data."
         actions={canExport && (
-          <button type="button" className="secondary" onClick={exportFullReport} disabled={exporting}>
+          <Button
+            type="button"
+            variant="secondary"
+            icon={<Icon name="download" size={17} />}
+            onClick={exportFullReport}
+            disabled={exporting}
+          >
             {exporting ? 'Preparing report...' : 'Export full report (Excel)'}
-          </button>
+          </Button>
         )}
       />
       {exportNote && <div className="banner warn">{exportNote}</div>}
@@ -363,9 +371,15 @@ function JobReportTab({ filters, onFiltersChange }: JobReportTabProps) {
 
       <div className="head-row">
         <span className="muted small">{total === 0 ? 'No matching records' : `Showing ${first}-${last} of ${total}`}</span>
-        <button className="secondary" onClick={exportCsv} disabled={exporting || total === 0}>
+        <Button
+          type="button"
+          variant="secondary"
+          icon={<Icon name="download" size={17} />}
+          onClick={exportCsv}
+          disabled={exporting || total === 0}
+        >
           {exporting ? 'Preparing CSV...' : 'Export to CSV'}
-        </button>
+        </Button>
       </div>
       {exportNote && <div className="banner warn">{exportNote}</div>}
       {report.isError && <div className="banner error">Could not load the report. Please refresh and try again.</div>}
@@ -438,13 +452,15 @@ function HardwareReportTab() {
 
       <div className="head-row">
         <span className="muted small">{rows.length} issue{rows.length === 1 ? '' : 's'}</span>
-        <button
-          className="secondary"
+        <Button
+          type="button"
+          variant="secondary"
+          icon={<Icon name="download" size={17} />}
           disabled={rows.length === 0}
           onClick={() => downloadCsv(`zygal-hardware-${new Date().toISOString().slice(0, 10)}.csv`, rows)}
         >
           Export to CSV
-        </button>
+        </Button>
       </div>
       {report.isError && <div className="banner error">Could not load the report. Please refresh and try again.</div>}
 

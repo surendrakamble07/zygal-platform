@@ -1,3 +1,5 @@
+import Button from './Button'
+
 interface Props {
   currentPage: number
   totalItems: number
@@ -36,21 +38,23 @@ export default function Pagination({
         {totalItems === 0 ? `0 ${itemLabel}` : `Showing ${first}-${last} of ${totalItems} ${itemLabel}`}
       </span>
       <nav className="pagination-controls" aria-label="Pagination">
-        <button
+        <Button
           type="button"
-          className="secondary pagination-arrow"
+          variant="secondary"
+          className="pagination-arrow"
           aria-label="Previous page"
           disabled={disabled || currentPage <= 0}
           onClick={() => onPageChange(currentPage - 1)}
         >
           ‹
-        </button>
+        </Button>
         {getPageTokens(currentPage, pageCount).map((token, index) => token === 'ellipsis'
           ? <span className="pagination-ellipsis" key={`ellipsis-${index}`} aria-hidden="true">…</span>
           : (
-            <button
+            <Button
               type="button"
-              className={token === currentPage ? 'secondary pagination-page active' : 'secondary pagination-page'}
+              variant="secondary"
+              className={token === currentPage ? 'pagination-page active' : 'pagination-page'}
               aria-label={`Page ${token + 1}`}
               aria-current={token === currentPage ? 'page' : undefined}
               disabled={disabled || token === currentPage}
@@ -58,17 +62,18 @@ export default function Pagination({
               onClick={() => onPageChange(token)}
             >
               {token + 1}
-            </button>
+            </Button>
           ))}
-        <button
+        <Button
           type="button"
-          className="secondary pagination-arrow"
+          variant="secondary"
+          className="pagination-arrow"
           aria-label="Next page"
           disabled={disabled || currentPage >= pageCount - 1}
           onClick={() => onPageChange(currentPage + 1)}
         >
           ›
-        </button>
+        </Button>
       </nav>
     </div>
   )

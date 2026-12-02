@@ -5,10 +5,18 @@ import JSZip from "jszip";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../auth/auth-context";
 import PageHeader from "../components/PageHeader";
+import Button from "../components/Button";
+import Icon from "../components/Icon";
 import StatusBadge from "../components/StatusBadge";
 import Pagination from "../components/Pagination";
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from "../components/TestDataControls";
-import { createDetailNavigationState, createPageContext, isRecord, readPageContext } from "../lib/route-context";
+import {
+  createDetailNavigationState,
+  createPageContext,
+  isRecord,
+  readPageContext,
+  usePersistedPageContext,
+} from "../lib/route-context";
 import { useToast } from "../components/ToastProvider";
 
 const PAGE_SIZE = 25;
@@ -164,13 +172,17 @@ export default function DevicesPage() {
 
   const rows = useMemo(() => devices.data?.rows ?? [], [devices.data]);
   const total = devices.data?.total ?? 0;
-  const deviceListContext = createPageContext("devices", {
-    page,
-    searchInput,
-    search,
-    status,
-    dummyFilter,
-  });
+  const deviceListContext = useMemo(
+    () => createPageContext("devices", {
+      page,
+      searchInput,
+      search,
+      status,
+      dummyFilter,
+    }),
+    [page, searchInput, search, status, dummyFilter],
+  );
+  usePersistedPageContext(deviceListContext);
 
   const exportRows = useMemo(() => rows.map((row) => ({
     branch_code: row.branch_code,
@@ -254,9 +266,15 @@ export default function DevicesPage() {
         title="SIM Cards"
         description={'To add a SIM card, open its site under Sites and use "Add SIM card" there.'}
         actions={
-          <button type="button" className="secondary" onClick={exportSimZip} disabled={exporting || rows.length === 0}>
+          <Button
+            type="button"
+            variant="secondary"
+            icon={<Icon name="download" size={17} />}
+            onClick={exportSimZip}
+            disabled={exporting || rows.length === 0}
+          >
             {exporting ? "Preparing ZIP..." : "Export ZIP"}
-          </button>
+          </Button>
         }
       />
 

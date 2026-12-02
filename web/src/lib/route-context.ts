@@ -1,3 +1,6 @@
+import { useEffect } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+
 export interface RouteSnapshot {
   pathname: string
   search: string
@@ -54,6 +57,18 @@ export function resolveDetailNavigationState(
 
 export function createPageContext<T>(section: string, value: T) {
   return { section, value }
+}
+
+export function usePersistedPageContext(context: unknown) {
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    navigate(
+      `${location.pathname}${location.search}${location.hash}`,
+      { replace: true, state: context },
+    )
+  }, [context, location.hash, location.pathname, location.search, navigate])
 }
 
 export function readPageContext<T>(

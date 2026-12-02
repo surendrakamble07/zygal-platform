@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import Icon from './Icon'
+import { IconButton } from './Button'
 import { useToast } from './ToastProvider'
 
 interface Props {
@@ -52,6 +53,7 @@ export default function TicketNotifications({ profileId }: Props) {
       return count ?? 0
     },
   })
+  const triggerLabel = `Ticket notifications${unreadCount.data ? `, ${unreadCount.data} unread` : ''}`
   const markRead = useMutation({
     mutationFn: async (notificationId: number) => {
       const { error } = await supabase
@@ -87,16 +89,23 @@ export default function TicketNotifications({ profileId }: Props) {
 
   return (
     <div className="ticket-notification-wrap" ref={rootRef}>
-      <button
+      <IconButton
         type="button"
-        className="ticket-notification-trigger"
-        aria-label={`Ticket notifications${unreadCount.data ? `, ${unreadCount.data} unread` : ''}`}
+        className="ticket-notification-trigger icon-tooltip"
+        label={triggerLabel}
+        icon={
+          <>
+            <Icon name="bell" size={20} />
+            {!!unreadCount.data && (
+              <span className="ticket-notification-count">
+                {unreadCount.data > 99 ? '99+' : unreadCount.data}
+              </span>
+            )}
+          </>
+        }
         aria-expanded={isOpen}
         onClick={() => setIsOpen((open) => !open)}
-      >
-        <Icon name="bell" size={20} />
-        {!!unreadCount.data && <span className="ticket-notification-count">{unreadCount.data > 99 ? '99+' : unreadCount.data}</span>}
-      </button>
+      />
       {isOpen && (
         <div className="ticket-notification-menu" role="region" aria-label="Recent ticket notifications">
           <div className="ticket-notification-heading"><strong>Ticket notifications</strong><span>{unreadCount.isLoading ? '…' : `${unreadCount.data ?? 0} unread`}</span></div>

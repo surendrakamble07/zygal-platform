@@ -15,7 +15,14 @@ import { useToast } from "./ToastProvider";
 import SiteAutocomplete, {
   type SiteAutocompleteOption,
 } from "./SiteAutocomplete";
-import { useEngineers } from "../lib/job-queries";
+
+interface EngineerOption {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  vendor: string | null;
+  is_active: boolean;
+}
 
 type BreakType = "Lunch" | "Tea";
 
@@ -69,7 +76,18 @@ export default function Layout() {
   const { profile, signOut } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const engineersQuery = useEngineers();
+  const engineersQuery = useQuery({
+    queryKey: ["job-form-engineers"],
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("engineers")
+        .select("id, full_name, phone, vendor, is_active")
+        .order("full_name");
+      if (error) throw error;
+      return (data ?? []) as EngineerOption[];
+    },
+  });
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     document.documentElement.dataset.theme === "dark" ? "dark" : "light",
@@ -79,7 +97,14 @@ export default function Layout() {
   const [busyModalOpen, setBusyModalOpen] = useState(false);
   const [availabilityRemark, setAvailabilityRemark] = useState("");
   const [busySite, setBusySite] = useState<SiteAutocompleteOption | null>(null);
-  const [busyEngineerId, setBusyEngineerId] = useState("");
+  const [busyEngineerName, setBusyEngineerName] = useState("");
+  const [busyEngineerNumber, setBusyEngineerNumber] = useState("");
+  const [busyEngineerNumberError, setBusyEngineerNumberError] = useState("");
+  const matchingBusyEngineer = engineersQuery.data?.find(
+    (engineer) =>
+      engineer.full_name.trim().toLocaleLowerCase()
+      === busyEngineerName.trim().toLocaleLowerCase(),
+  );
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -212,11 +237,38 @@ export default function Layout() {
     mutationFn: async ({
       status,
       remark,
+      engineerName = "",
+      engineerNumber = "",
     }: {
       status: AvailabilityValue;
       remark: string | null;
+      engineerName?: string;
+      engineerNumber?: string;
     }) => {
       if (!profile?.id) throw new Error("Your profile is unavailable.");
+      const cleanEngineerName = engineerName.trim();
+      if (cleanEngineerName && !engineersQuery.data) {
+        throw new Error("Could not verify the engineer. Please try again.");
+      }
+      const existingEngineer = engineersQuery.data?.find(
+        (engineer) =>
+          engineer.full_name.trim().toLocaleLowerCase()
+          === cleanEngineerName.toLocaleLowerCase(),
+      );
+      if (cleanEngineerName && !existingEngineer) {
+        const { error: engineerError } = await supabase
+          .from("engineers")
+          .insert({
+            full_name: cleanEngineerName,
+            phone: engineerNumber.trim(),
+            vendor: null,
+          })
+          .select("id")
+          .single();
+        if (engineerError) throw engineerError;
+        await queryClient.invalidateQueries({ queryKey: ["job-form-engineers"] });
+        await queryClient.invalidateQueries({ queryKey: ["lookup", "engineers"] });
+      }
       const now = new Date().toISOString();
       const { data, error } = await supabase
         .from("availability_status")
@@ -238,7 +290,9 @@ export default function Layout() {
     onSuccess: (row) => {
       setAvailabilityRemark("");
       setBusySite(null);
-      setBusyEngineerId("");
+      setBusyEngineerName("");
+      setBusyEngineerNumber("");
+      setBusyEngineerNumberError("");
       setBusyModalOpen(false);
       toast.success(row.status === "Busy" ? "Availability updated to Busy." : "You are now marked Free.");
       queryClient.setQueryData([AVAILABILITY_QUERY, profile?.id], row);
@@ -304,7 +358,9 @@ export default function Layout() {
         setBusyModalOpen(false);
         setAvailabilityRemark("");
         setBusySite(null);
-        setBusyEngineerId("");
+        setBusyEngineerName("");
+        setBusyEngineerNumber("");
+        setBusyEngineerNumberError("");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -478,7 +534,9 @@ export default function Layout() {
                     setProfileMenuOpen(false);
                     setAvailabilityRemark("");
                     setBusySite(null);
-                    setBusyEngineerId("");
+                    setBusyEngineerName("");
+                    setBusyEngineerNumber("");
+                    setBusyEngineerNumberError("");
                     setBusyModalOpen(true);
                   }}>
                     <span className="profile-action-icon profile-action-icon-orange"><Icon name="activity" size={17} /></span>
@@ -619,26 +677,47 @@ export default function Layout() {
             />
             <label>
               Engineer (optional)
-              <select
-                value={busyEngineerId}
-                onChange={(event) => setBusyEngineerId(event.target.value)}
+              <input
+                list="busy-engineer-names"
+                value={busyEngineerName}
+                onChange={(event) => {
+                  setBusyEngineerName(event.target.value);
+                  setBusyEngineerNumberError("");
+                }}
+                placeholder="Type engineer name"
                 disabled={updateAvailability.isPending}
-              >
-                <option value="">No engineer selected</option>
-                {engineersQuery.data
-                  ?.filter((engineer) => engineer.is_active)
-                  .map((engineer) => (
-                    <option key={engineer.id} value={engineer.id}>
-                      {engineer.full_name}
-                    </option>
-                  ))}
-              </select>
+              />
+              <datalist id="busy-engineer-names">
+                {engineersQuery.data?.filter((engineer) => engineer.is_active).map((engineer) => (
+                  <option key={engineer.id} value={engineer.full_name} />
+                ))}
+              </datalist>
               {engineersQuery.isError && (
                 <span className="hint bad" role="alert">
                   Could not load engineers. You can still mark yourself Busy without one.
                 </span>
               )}
             </label>
+            {busyEngineerName.trim() && !matchingBusyEngineer && (
+              <label>
+                Engineer number <span className="field-required">*</span>
+                <input
+                  type="tel"
+                  value={busyEngineerNumber}
+                  onChange={(event) => {
+                    setBusyEngineerNumber(event.target.value);
+                    if (event.target.value.trim()) setBusyEngineerNumberError("");
+                  }}
+                  placeholder="Type engineer number"
+                  aria-required="true"
+                  aria-invalid={!!busyEngineerNumberError}
+                  disabled={updateAvailability.isPending}
+                />
+                {busyEngineerNumberError && (
+                  <span className="hint bad" role="alert">{busyEngineerNumberError}</span>
+                )}
+              </label>
+            )}
             <label>
               Additional context <span className="field-optional">Optional</span>
               <textarea
@@ -658,7 +737,9 @@ export default function Layout() {
                   setBusyModalOpen(false);
                   setAvailabilityRemark("");
                   setBusySite(null);
-                  setBusyEngineerId("");
+                  setBusyEngineerName("");
+                  setBusyEngineerNumber("");
+                  setBusyEngineerNumberError("");
                 }}
               >
                 Cancel
@@ -667,14 +748,22 @@ export default function Layout() {
                 type="button"
                 disabled={updateAvailability.isPending}
                 onClick={() => {
-                  const selectedEngineer = engineersQuery.data?.find(
-                    (engineer) => engineer.id === busyEngineerId,
-                  );
+                  const cleanEngineerName = busyEngineerName.trim();
+                  if (cleanEngineerName && !matchingBusyEngineer && !busyEngineerNumber.trim()) {
+                    setBusyEngineerNumberError("Engineer number is required for a new engineer.");
+                    return;
+                  }
+                  if (cleanEngineerName && engineersQuery.isError) {
+                    toast.error("Could not load engineers. Try again before adding a name.");
+                    return;
+                  }
                   const details = [
                     busySite
                       ? `Site: ${busySite.branch_code} (${busySite.project_name})`
                       : "",
-                    selectedEngineer ? `Engineer: ${selectedEngineer.full_name}` : "",
+                    cleanEngineerName
+                      ? `Engineer: ${matchingBusyEngineer?.full_name ?? cleanEngineerName}`
+                      : "",
                   ].filter(Boolean);
                   const context = availabilityRemark.trim();
                   const remark = details.length
@@ -683,6 +772,8 @@ export default function Layout() {
                   updateAvailability.mutate({
                     status: "Busy",
                     remark,
+                    engineerName: cleanEngineerName,
+                    engineerNumber: busyEngineerNumber,
                   });
                 }}
               >

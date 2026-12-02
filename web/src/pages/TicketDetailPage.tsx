@@ -388,7 +388,18 @@ export default function TicketDetailPage() {
                 : 'Ticket details',
             },
           ]}
-          actions={<StatusBadge status={status} />}
+          actions={
+            <>
+              <Link
+                className="link"
+                to={backNavigation.returnTo}
+                state={backNavigation.context}
+              >
+                ← Tickets
+              </Link>
+              <StatusBadge status={status} />
+            </>
+          }
         />
         {projectAccess.isError && <div className="banner error" role="alert">Could not verify project access: {projectAccess.error.message}</div>}
         {site.isError ? <div className="banner error" role="alert">Could not load site: {site.error.message}</div> : (

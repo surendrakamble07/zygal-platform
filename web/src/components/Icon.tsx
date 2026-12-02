@@ -23,6 +23,10 @@ export type IconName =
   | 'logout'
   | 'bell'
   | 'check'
+  | 'download'
+  | 'upload'
+  | 'file'
+  | 'chevron-down'
 
 interface Props {
   name: IconName
@@ -55,6 +59,10 @@ const PATHS: Record<IconName, string> = {
   logout: 'M10 17l5-5-5-5m5 5H3m9-8h8v16h-8',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
   check: 'm5 12 4 4L19 6',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5m-5 5V3',
+  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5-5 5 5m-5-5v12',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 16h8m-8 3h8',
+  'chevron-down': 'm6 9 6 6 6-6',
 }
 
 export default function Icon({ name, size = 20, className }: Props) {
