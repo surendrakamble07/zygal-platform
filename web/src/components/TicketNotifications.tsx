@@ -25,7 +25,8 @@ export default function TicketNotifications({ profileId }: Props) {
   const rootRef = useRef<HTMLDivElement>(null)
   const recent = useQuery({
     queryKey: ['ticket-notifications', profileId],
-    refetchInterval: 10_000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
     queryFn: async () => {
       const { data, error } = await supabase
         .from('ticket_notifications')
@@ -39,7 +40,8 @@ export default function TicketNotifications({ profileId }: Props) {
   })
   const unreadCount = useQuery({
     queryKey: ['ticket-notification-unread-count', profileId],
-    refetchInterval: 10_000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
     queryFn: async () => {
       const { count, error } = await supabase
         .from('ticket_notifications')

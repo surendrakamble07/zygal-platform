@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from './supabase'
 
 export interface DashboardStats {
-  totalSites: number
   activeSites: number
   activeEmployees: number
   loggedInToday: number
@@ -15,14 +14,6 @@ export interface DashboardStats {
   pendingMaterial: number
   completedThisMonth: number
   byFinalStatus: { name: string; count: number }[]
-  recentJobs: {
-    id: string
-    job_no: number
-    job_date: string
-    final_status: string
-    handover_status: string
-    branch_code: string
-  }[]
 }
 
 export interface ProjectDashboardRow {
@@ -42,15 +33,6 @@ export interface ProjectRangeBreakdownRow {
   project_type_name?: string
   final_status: string
   job_count: number
-}
-
-interface RecentJobRow {
-  id: string
-  job_no: number
-  job_date: string
-  final_status: string
-  handover_status: string
-  site: { branch_code: string } | { branch_code: string }[] | null
 }
 
 function localMonthStart(date: Date): string {
@@ -85,9 +67,8 @@ export function useDashboardStats(range: { start: string; end: string }) {
     queryKey: ['dashboard-stats', range.start, range.end],
     queryFn: async (): Promise<DashboardStats> => {
       const today = kolkataTodayRange()
-      const [sitesTotal, sitesActive, activeEmployees, loggedInSessions, jobsToday, completedToday, liveToday, pendingToday, jobsThisMonth, pendingHandover, pendingMaterial, completed, statusBreakdown, recent] =
+      const [sitesActive, activeEmployees, loggedInSessions, jobsToday, completedToday, liveToday, pendingToday, jobsThisMonth, pendingHandover, pendingMaterial, completed, statusBreakdown] =
         await Promise.all([
-          supabase.from('sites').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('is_dummy', false),
           supabase.from('sites').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('is_dummy', false).eq('status', 'Active'),
           supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('is_active', true).eq('is_dummy', false),
           supabase
@@ -169,19 +150,9 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .gte('job_date', range.start)
             .lt('job_date', range.end)
             .limit(5000),
-          supabase
-            .from('jobs')
-            .select('id, job_no, job_date, final_status, handover_status, site:sites!inner ( branch_code, is_dummy )')
-            .is('deleted_at', null)
-            .eq('is_dummy', false)
-            .eq('site.is_dummy', false)
-            .order('job_date', { ascending: false })
-            .order('job_no', { ascending: false })
-            .limit(8),
         ])
 
       const failedResult = [
-        sitesTotal,
         sitesActive,
         activeEmployees,
         loggedInSessions,
@@ -194,7 +165,6 @@ export function useDashboardStats(range: { start: string; end: string }) {
         pendingMaterial,
         completed,
         statusBreakdown,
-        recent,
       ].find((result) => result.error)
       if (failedResult?.error) throw failedResult.error
 
@@ -205,7 +175,6 @@ export function useDashboardStats(range: { start: string; end: string }) {
       }
 
       return {
-        totalSites: sitesTotal.count ?? 0,
         activeSites: sitesActive.count ?? 0,
         activeEmployees: activeEmployees.count ?? 0,
         loggedInToday: new Set(
@@ -222,14 +191,6 @@ export function useDashboardStats(range: { start: string; end: string }) {
         byFinalStatus: [...byFinalStatusMap.entries()]
           .map(([name, count]) => ({ name, count }))
           .sort((a, b) => b.count - a.count),
-        recentJobs: ((recent.data ?? []) as RecentJobRow[]).map((r) => ({
-          id: r.id,
-          job_no: r.job_no,
-          job_date: r.job_date,
-          final_status: r.final_status,
-          handover_status: r.handover_status,
-          branch_code: (Array.isArray(r.site) ? r.site[0]?.branch_code : r.site?.branch_code) ?? '-',
-        })),
       }
     },
     staleTime: 60_000,

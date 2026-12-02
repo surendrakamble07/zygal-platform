@@ -124,7 +124,7 @@ export default function HomePage() {
       const [auditResult, sessionResult] = await Promise.all([
         supabase
           .from("audit_log")
-          .select("id, table_name, action, old_data, new_data, changed_by, changed_at")
+          .select("id, table_name, action, changed_by, changed_at")
           .order("changed_at", { ascending: false })
           .limit(6),
         supabase
