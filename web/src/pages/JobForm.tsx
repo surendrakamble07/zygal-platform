@@ -11,7 +11,10 @@ import {
   useSupportUsers,
   useVendorTypes,
 } from "../lib/job-queries";
-import { useDevicesForSite } from "../lib/device-queries";
+import {
+  findActiveDeviceIdentifierConflict,
+  useDevicesForSite,
+} from "../lib/device-queries";
 import { useProjectTypes } from "../lib/queries";
 import { friendlyJobError } from "../lib/job-errors";
 import { coordinatesFromMapLink } from "../lib/site-location";
@@ -20,7 +23,10 @@ import {
   jobTestingValuesForSave,
   type JobTestingValues,
 } from "../lib/job-testing";
-import type { Device } from "../lib/device-types";
+import {
+  simNumberFormatError,
+  type Device,
+} from "../lib/device-types";
 import type { Job } from "../lib/job-types";
 import JobTestingFields from "../components/JobTestingFields";
 import SiteAutocomplete, {
@@ -604,11 +610,42 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
           "Choose an active device for this site.",
         );
       }
+      const shouldSaveDevice =
+        !!existingDeviceId ||
+        (selectedDeviceId === NEW_DEVICE &&
+          (hasDeviceValues || !!simPhotoFile));
       const simNumber = deviceFields.sim_number.trim();
-      if (hasDeviceValues && simNumber && !/^[0-9]{18,22}$/.test(simNumber)) {
+      const linkMacId = deviceFields.link_mac_id.trim();
+      const simError = shouldSaveDevice
+        ? simNumberFormatError(simNumber)
+        : null;
+      if (simError) {
         throw new JobFormValidationError(
-          "SIM number must be 18 to 22 digits, with no spaces or symbols.",
+          simError,
         );
+      }
+      if (shouldSaveDevice) {
+        let conflict: Awaited<
+          ReturnType<typeof findActiveDeviceIdentifierConflict>
+        >;
+        try {
+          conflict = await findActiveDeviceIdentifierConflict(
+            simNumber,
+            linkMacId,
+            existingDeviceId,
+          );
+        } catch (error) {
+          const reason =
+            error instanceof Error ? ` ${error.message}` : "";
+          throw new JobFormValidationError(
+            `Could not verify the device SIM number and MAC ID before saving.${reason}`,
+          );
+        }
+        if (conflict) {
+          throw new JobFormValidationError(
+            `${conflict.field} ${conflict.value} is already assigned to another active device.`,
+          );
+        }
       }
 
       const savedEngineerId = await saveEngineerRecord();
@@ -692,10 +729,6 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         }
       }
 
-      const shouldSaveDevice =
-        !!existingDeviceId ||
-        (selectedDeviceId === NEW_DEVICE &&
-          (hasDeviceValues || !!simPhotoFile));
       let savedDeviceId = existingDeviceId;
       if (shouldSaveDevice) {
         const deviceResult = existingDeviceId
@@ -713,8 +746,41 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
               .select("id")
               .single();
         if (deviceResult.error) {
-          throw new Error(
-            "Job saved, but the device details could not be saved. Review the device and try again.",
+          const errorText = `${deviceResult.error.message} ${deviceResult.error.details ?? ""}`;
+          if (
+            deviceResult.error.code === "23505" &&
+            (errorText.includes("devices_sim_active_unique") ||
+              errorText.includes("Key (sim_number)"))
+          ) {
+            throw new JobFormValidationError(
+              `Job saved, but SIM number ${simNumber} is already assigned to another active device.`,
+            );
+          }
+          if (
+            deviceResult.error.code === "23505" &&
+            (errorText.includes("devices_mac_active_unique") ||
+              errorText.includes("Key (link_mac_id)"))
+          ) {
+            throw new JobFormValidationError(
+              `Job saved, but Link MAC ID ${linkMacId} is already assigned to another active device.`,
+            );
+          }
+          if (
+            deviceResult.error.code === "23514" &&
+            /sim_number/i.test(errorText)
+          ) {
+            throw new JobFormValidationError(
+              `Job saved, but ${simNumberFormatError(simNumber) ?? "the SIM number must be 18 to 22 digits, with no spaces or symbols."}`,
+            );
+          }
+          const details = deviceResult.error.details
+            ? ` ${deviceResult.error.details}`
+            : "";
+          const hint = deviceResult.error.hint
+            ? ` ${deviceResult.error.hint}`
+            : "";
+          throw new JobFormValidationError(
+            `Job saved, but device details could not be saved (database error ${deviceResult.error.code}): ${deviceResult.error.message}${details}${hint}`,
           );
         }
         if (!existingDeviceId && deviceResult.data) {
@@ -865,6 +931,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       return setError(
         "Could not load this site's device records. Please retry or use Devices.",
       );
+    const simError = simNumberFormatError(deviceFields.sim_number);
+    if (selectedDeviceId && simError) {
+      return setError(simError);
+    }
     if (!siteValues?.projectId)
       return setError("Choose a project for this site.");
     if (!callTakenBy) return setError("Choose who took the call.");

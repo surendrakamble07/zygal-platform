@@ -20,3 +20,32 @@ export function useDevicesForSite(siteId: string | undefined) {
     },
   })
 }
+
+export async function findActiveDeviceIdentifierConflict(
+  simNumber: string,
+  linkMacId: string,
+  excludedDeviceId: string | null,
+): Promise<{ field: 'SIM number' | 'Link MAC ID'; value: string } | null> {
+  const identifiers = [
+    { column: 'sim_number' as const, field: 'SIM number' as const, value: simNumber },
+    { column: 'link_mac_id' as const, field: 'Link MAC ID' as const, value: linkMacId },
+  ]
+
+  for (const identifier of identifiers) {
+    if (!identifier.value) continue
+
+    let query = supabase
+      .from('devices')
+      .select('id')
+      .eq('device_status', 'Active')
+      .is('deleted_at', null)
+      .eq(identifier.column, identifier.value)
+    if (excludedDeviceId) query = query.neq('id', excludedDeviceId)
+
+    const { data, error } = await query.limit(1).maybeSingle()
+    if (error) throw error
+    if (data) return { field: identifier.field, value: identifier.value }
+  }
+
+  return null
+}

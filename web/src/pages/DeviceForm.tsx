@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
-import type { Device } from '../lib/device-types'
+import { simNumberFormatError, type Device } from '../lib/device-types'
 import { useToast } from '../components/ToastProvider'
 
 interface Props {
@@ -123,9 +123,9 @@ export default function DeviceForm({ siteId, device, onClose }: Props) {
     if (save.isPending) return
     setError('')
 
-    const sim = values.sim_number.trim()
-    if (sim && !/^[0-9]{18,22}$/.test(sim)) {
-      return setError('SIM number must be 18 to 22 digits, with no spaces or symbols. Leave blank if unknown.')
+    const simError = simNumberFormatError(values.sim_number)
+    if (simError) {
+      return setError(`${simError} Leave blank if unknown.`)
     }
     if (photoFile && photoFile.size > MAX_PHOTO_SIZE) {
       return setError('SIM photo must be 5 MB or smaller.')
