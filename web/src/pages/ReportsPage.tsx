@@ -122,8 +122,11 @@ function localDateStamp(date: Date): string {
 }
 
 export default function ReportsPage() {
-  const [tab, setTab] = useState<Tab>('jobs')
   const [searchParams] = useSearchParams()
+  const [tab, setTab] = useState<Tab>(() => {
+    const requestedTab = searchParams.get('tab')
+    return requestedTab === 'hardware' || requestedTab === 'productivity' ? requestedTab : 'jobs'
+  })
   const { profile } = useAuth()
   const toast = useToast()
   const [jobFilters, setJobFilters] = useState<ReportFilters>(() => ({
@@ -420,13 +423,14 @@ function JobReportTab({ filters, onFiltersChange }: JobReportTabProps) {
 }
 
 function HardwareReportTab() {
+  const [searchParams] = useSearchParams()
   const projects = useProjects()
   const states = useStates()
-  const [dateFrom, setDateFrom] = useState('')
-  const [dateTo, setDateTo] = useState('')
+  const [dateFrom, setDateFrom] = useState(() => searchParams.get('dateFrom') ?? '')
+  const [dateTo, setDateTo] = useState(() => searchParams.get('dateTo') ?? '')
   const [projectId, setProjectId] = useState('')
   const [stateName, setStateName] = useState('')
-  const [pendingOnly, setPendingOnly] = useState(true)
+  const [pendingOnly, setPendingOnly] = useState(() => searchParams.get('pending') !== '0')
 
   const report = useMaterialReport({ dateFrom, dateTo, projectId, stateName }, pendingOnly)
   const rows = report.data ?? []

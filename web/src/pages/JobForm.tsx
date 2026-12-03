@@ -15,7 +15,7 @@ import {
   findActiveDeviceIdentifierConflict,
   useDevicesForSite,
 } from "../lib/device-queries";
-import { useProjectTypes } from "../lib/queries";
+import { getJoinedProjectName, useProjectTypes } from "../lib/queries";
 import { friendlyJobError } from "../lib/job-errors";
 import { coordinatesFromMapLink } from "../lib/site-location";
 import {
@@ -189,7 +189,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         id: data.id as string,
         branch_code: data.branch_code as string,
         branch_name: data.branch_name as string | null,
-        project_name: data.project?.[0]?.name ?? "Unknown project",
+        project_name: getJoinedProjectName(data.project) ?? "Unknown project",
       } satisfies SiteAutocompleteOption;
     },
   });

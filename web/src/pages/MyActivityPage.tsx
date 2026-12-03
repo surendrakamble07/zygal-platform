@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/auth-context'
+import { kolkataTodayDate } from '../lib/dashboard-queries'
 import { useEmployeeTicketProductivity, useMyProductivity } from '../lib/report-queries'
 import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
 
-type DateRangePreset = 'this-month' | 'last-month' | 'custom'
+type DateRangePreset = 'today' | 'this-month' | 'last-month' | 'custom'
 
 function dateInputValue(date: Date): string {
   const year = date.getFullYear()
@@ -22,10 +23,15 @@ function monthRange(offset: number): { from: string; to: string } {
   return { from: dateInputValue(firstDay), to: dateInputValue(lastDay) }
 }
 
+function todayRange(): { from: string; to: string } {
+  const today = kolkataTodayDate()
+  return { from: today, to: today }
+}
+
 export default function MyActivityPage() {
   const { profile } = useAuth()
-  const [preset, setPreset] = useState<DateRangePreset>('this-month')
-  const [dates, setDates] = useState(() => monthRange(0))
+  const [preset, setPreset] = useState<DateRangePreset>('today')
+  const [dates, setDates] = useState(todayRange)
   const activity = useMyProductivity(profile?.id ?? null, dates.from, dates.to)
   const row = activity.data?.[0]
   const ticketActivity = useEmployeeTicketProductivity(profile?.id ? [profile.id] : [])
@@ -33,7 +39,8 @@ export default function MyActivityPage() {
 
   function changePreset(nextPreset: DateRangePreset) {
     setPreset(nextPreset)
-    if (nextPreset !== 'custom') setDates(monthRange(nextPreset === 'this-month' ? 0 : -1))
+    if (nextPreset === 'today') setDates(todayRange())
+    else if (nextPreset !== 'custom') setDates(monthRange(nextPreset === 'this-month' ? 0 : -1))
   }
 
   return (
@@ -44,6 +51,7 @@ export default function MyActivityPage() {
         <label>
           Date range
           <select value={preset} onChange={(event) => changePreset(event.target.value as DateRangePreset)}>
+            <option value="today">Today</option>
             <option value="this-month">This month</option>
             <option value="last-month">Last month</option>
             <option value="custom">Custom</option>

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth/auth-context'
+import { useProjects } from '../lib/queries'
 import { jobsSelect, useCallTypes, useFinalStatuses, useHandoverStatuses, useVendorTypes, type JoinedJob } from '../lib/job-queries'
 import Icon from '../components/Icon'
 import Button from '../components/Button'
@@ -86,6 +87,7 @@ interface JobListContext {
   page: number
   searchInput: string
   search: string
+  projectId: string
   callType: string
   handover: string
   finalStatus: string
@@ -102,6 +104,7 @@ function isJobListContext(value: unknown): value is JobListContext {
     && value.page >= 0
     && typeof value.searchInput === 'string'
     && typeof value.search === 'string'
+    && typeof value.projectId === 'string'
     && typeof value.callType === 'string'
     && typeof value.handover === 'string'
     && typeof value.finalStatus === 'string'
@@ -237,10 +240,12 @@ function toJobTableRow(
 export default function JobsPage() {
   const { profile } = useAuth()
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const toast = useToast()
   const restoredContext = readPageContext(location.state, 'jobs', isJobListContext)
   const isAdmin = profile?.role === 'admin'
   const queryClient = useQueryClient()
+  const projects = useProjects()
   const callTypes = useCallTypes()
   const handoverStatuses = useHandoverStatuses()
   const finalStatuses = useFinalStatuses()
@@ -249,12 +254,13 @@ export default function JobsPage() {
   const [page, setPage] = useState(() => restoredContext?.page ?? 0)
   const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? '')
   const [search, setSearch] = useState(() => restoredContext?.search ?? '')
+  const [projectId, setProjectId] = useState(() => restoredContext?.projectId ?? searchParams.get('projectId') ?? '')
   const [callType, setCallType] = useState(() => restoredContext?.callType ?? '')
-  const [handover, setHandover] = useState(() => restoredContext?.handover ?? '')
-  const [finalStatus, setFinalStatus] = useState(() => restoredContext?.finalStatus ?? '')
+  const [handover, setHandover] = useState(() => restoredContext?.handover ?? searchParams.get('handover') ?? '')
+  const [finalStatus, setFinalStatus] = useState(() => restoredContext?.finalStatus ?? searchParams.get('finalStatus') ?? '')
   const [vendorType, setVendorType] = useState(() => restoredContext?.vendorType ?? '')
-  const [dateFrom, setDateFrom] = useState(() => restoredContext?.dateFrom ?? '')
-  const [dateTo, setDateTo] = useState(() => restoredContext?.dateTo ?? '')
+  const [dateFrom, setDateFrom] = useState(() => restoredContext?.dateFrom ?? searchParams.get('dateFrom') ?? '')
+  const [dateTo, setDateTo] = useState(() => restoredContext?.dateTo ?? searchParams.get('dateTo') ?? '')
   const [dummyFilter, setDummyFilter] = useState<DummyFilter>(() => restoredContext?.dummyFilter ?? 'real')
   const previousSearchInput = useRef(searchInput)
   const [adding, setAdding] = useState(false)
@@ -285,7 +291,7 @@ export default function JobsPage() {
   }, [searchInput])
 
   const jobs = useQuery({
-    queryKey: ['jobs', { page, search, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter, isAdmin }],
+    queryKey: ['jobs', { page, search, projectId, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter, isAdmin }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
       let q = supabase
@@ -294,6 +300,7 @@ export default function JobsPage() {
         .is('deleted_at', null)
 
       if (callType) q = q.eq('call_type', callType)
+      if (projectId) q = q.eq('site.project_id', projectId)
       if (handover) q = q.eq('handover_status', handover)
       if (finalStatus) q = q.eq('final_status', finalStatus)
       if (dateFrom) q = q.gte('job_date', dateFrom)
@@ -345,6 +352,7 @@ export default function JobsPage() {
       page,
       searchInput,
       search,
+      projectId,
       callType,
       handover,
       finalStatus,
@@ -353,7 +361,7 @@ export default function JobsPage() {
       dateTo,
       dummyFilter,
     }),
-    [page, searchInput, search, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter],
+    [page, searchInput, search, projectId, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter],
   )
   usePersistedPageContext(jobListContext)
 
@@ -425,6 +433,12 @@ export default function JobsPage() {
             <option value="">All call types</option>
             {callTypes.data?.map((c) => (
               <option key={c.name} value={c.name}>{c.name}</option>
+            ))}
+          </select>
+          <select value={projectId} onChange={(e) => { setProjectId(e.target.value); setPage(0) }}>
+            <option value="">All projects</option>
+            {(projects.data ?? []).map((project) => (
+              <option key={project.id} value={project.id}>{project.name}</option>
             ))}
           </select>
           {isAdmin && (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { getJoinedProjectName } from "../lib/queries";
 import { supabase } from "../lib/supabase";
 
 export interface SiteAutocompleteOption {
@@ -57,7 +58,7 @@ export default function SiteAutocomplete({
         id: site.id as string,
         branch_code: site.branch_code as string,
         branch_name: site.branch_name as string | null,
-        project_name: site.project?.[0]?.name ?? "Unknown project",
+        project_name: getJoinedProjectName(site.project) ?? "Unknown project",
       })) satisfies SiteAutocompleteOption[];
     },
   });

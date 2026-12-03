@@ -8,6 +8,8 @@ export interface DashboardStats {
   jobsToday: number
   completedToday: number
   liveToday: number
+  handoverPendingToday: number
+  materialPendingToday: number
   pendingToday: number
   totalJobsThisMonth: number
   pendingHandover: number
@@ -46,7 +48,7 @@ export function currentMonthStart(): string {
   return localMonthStart(d)
 }
 
-function kolkataTodayRange(): { start: string; end: string } {
+export function kolkataTodayDate(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -54,7 +56,11 @@ function kolkataTodayRange(): { start: string; end: string } {
     day: '2-digit',
   }).formatToParts(new Date())
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
-  const today = `${values.year}-${values.month}-${values.day}`
+  return `${values.year}-${values.month}-${values.day}`
+}
+
+export function kolkataTodayRange(): { start: string; end: string } {
+  const today = kolkataTodayDate()
   const [year, month, day] = today.split('-').map(Number)
   const tomorrow = new Date(Date.UTC(year, month - 1, day + 1))
     .toISOString()
@@ -67,7 +73,7 @@ export function useDashboardStats(range: { start: string; end: string }) {
     queryKey: ['dashboard-stats', range.start, range.end],
     queryFn: async (): Promise<DashboardStats> => {
       const today = kolkataTodayRange()
-      const [sitesActive, activeEmployees, loggedInSessions, jobsToday, completedToday, liveToday, pendingToday, jobsThisMonth, pendingHandover, pendingMaterial, completed, statusBreakdown] =
+      const [sitesActive, activeEmployees, loggedInSessions, jobsToday, completedToday, liveToday, handoverPendingToday, materialPendingToday, pendingToday, jobsThisMonth, pendingHandover, pendingMaterial, completed, statusBreakdown] =
         await Promise.all([
           supabase.from('sites').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('is_dummy', false).eq('status', 'Active'),
           supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('is_active', true).eq('is_dummy', false),
@@ -102,6 +108,24 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .gte('job_date', today.start.slice(0, 10))
             .lt('job_date', today.end.slice(0, 10))
             .eq('final_status', 'Live'),
+          supabase
+            .from('jobs')
+            .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
+            .is('deleted_at', null)
+            .eq('is_dummy', false)
+            .eq('site.is_dummy', false)
+            .gte('job_date', today.start.slice(0, 10))
+            .lt('job_date', today.end.slice(0, 10))
+            .eq('handover_status', 'Pending'),
+          supabase
+            .from('material_issues')
+            .select('id, job:jobs!inner ( is_dummy, deleted_at, job_date, site:sites!inner ( is_dummy ) )', { count: 'exact', head: true })
+            .eq('status', 'Pending')
+            .eq('job.is_dummy', false)
+            .is('job.deleted_at', null)
+            .eq('job.site.is_dummy', false)
+            .gte('job.job_date', today.start.slice(0, 10))
+            .lt('job.job_date', today.end.slice(0, 10)),
           supabase
             .from('jobs')
             .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
@@ -159,6 +183,8 @@ export function useDashboardStats(range: { start: string; end: string }) {
         jobsToday,
         completedToday,
         liveToday,
+        handoverPendingToday,
+        materialPendingToday,
         pendingToday,
         jobsThisMonth,
         pendingHandover,
@@ -183,6 +209,8 @@ export function useDashboardStats(range: { start: string; end: string }) {
         jobsToday: jobsToday.count ?? 0,
         completedToday: completedToday.count ?? 0,
         liveToday: liveToday.count ?? 0,
+        handoverPendingToday: handoverPendingToday.count ?? 0,
+        materialPendingToday: materialPendingToday.count ?? 0,
         pendingToday: pendingToday.count ?? 0,
         totalJobsThisMonth: jobsThisMonth.count ?? 0,
         pendingHandover: pendingHandover.count ?? 0,

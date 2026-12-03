@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/auth-context";
 import {
   currentMonthStart,
+  kolkataTodayDate,
+  kolkataTodayRange,
   useDashboardStats,
   useProjectDashboard,
 } from "../lib/dashboard-queries";
@@ -70,6 +72,7 @@ function KpiCard({
   icon,
   tone,
   to,
+  onClick,
   isLoading,
   isUnavailable,
 }: {
@@ -78,6 +81,7 @@ function KpiCard({
   icon: IconName;
   tone?: "blue" | "neutral" | "ok" | "warn" | "bad" | "purple" | "teal";
   to?: string;
+  onClick?: () => void;
   isLoading: boolean;
   isUnavailable: boolean;
 }) {
@@ -97,18 +101,20 @@ function KpiCard({
       <div className="kpi-number">{valueContent}</div>
     </>
   );
-  const className = `kpi premium-kpi${to ? " kpi-clickable" : ""}`;
-  return to
-    ? <Link to={to} className={className} aria-busy={isLoading}>{content}</Link>
-    : <div className={className} aria-busy={isLoading}>{content}</div>;
+  const className = `kpi premium-kpi${to || onClick ? " kpi-clickable" : ""}`;
+  if (to) return <Link to={to} className={className} aria-busy={isLoading}>{content}</Link>;
+  if (onClick) return <button type="button" className={`${className} kpi-button`} onClick={onClick} aria-busy={isLoading}>{content}</button>;
+  return <div className={className} aria-busy={isLoading}>{content}</div>;
 }
 
 export default function HomePage() {
   const { profile } = useAuth();
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonthStart().slice(0, 7));
   const [selectedDay, setSelectedDay] = useState("");
-  const today = toDateInputValue(new Date());
+  const today = kolkataTodayDate();
+  const todayRange = kolkataTodayRange();
   const currentMonth = currentMonthStart().slice(0, 7);
+  const [attendanceOpen, setAttendanceOpen] = useState(false);
   const selectedRange = useMemo(() => {
     if (selectedDay) return { start: selectedDay, end: nextDay(selectedDay) };
     const monthStart = `${selectedMonth}-01`;
@@ -118,52 +124,74 @@ export default function HomePage() {
   }, [selectedDay, selectedMonth]);
   const stats = useDashboardStats(selectedRange);
   const projectDashboard = useProjectDashboard();
-  const activities = useQuery({
-    queryKey: ["dashboard-activities"],
+  const attendance = useQuery({
+    queryKey: ["dashboard-today-attendance", today],
+    enabled: Boolean(profile && profile.role !== "support"),
     queryFn: async () => {
-      const [auditResult, sessionResult] = await Promise.all([
+      const [employeesResult, sessionsResult] = await Promise.all([
         supabase
-          .from("audit_log")
-          .select("id, table_name, action, changed_by, changed_at")
-          .order("changed_at", { ascending: false })
-          .limit(6),
+          .from("profiles")
+          .select("id, full_name")
+          .eq("is_active", true)
+          .eq("is_dummy", false)
+          .order("full_name"),
         supabase
           .from("user_sessions")
-          .select("id, user_id, started_at")
-          .order("started_at", { ascending: false })
-          .limit(6),
+          .select("user_id")
+          .gte("started_at", todayRange.start)
+          .lt("started_at", todayRange.end),
       ]);
-      if (auditResult.error) throw auditResult.error;
-      if (sessionResult.error) throw sessionResult.error;
-      const personIds = new Set([
-        ...(auditResult.data ?? []).map((row) => row.changed_by).filter((id): id is string => !!id),
-        ...(sessionResult.data ?? []).map((row) => row.user_id),
-      ]);
-      const profilesResult = personIds.size
-        ? await supabase.from("profiles").select("id, full_name").in("id", [...personIds])
-        : { data: [], error: null };
-      if (profilesResult.error) throw profilesResult.error;
-      const people = new Map(
-        (profilesResult.data ?? []).map((row) => [row.id, row.full_name]),
+      if (employeesResult.error) throw employeesResult.error;
+      if (sessionsResult.error) throw sessionsResult.error;
+      const employees = employeesResult.data ?? [];
+      const presentIds = new Set(
+        (sessionsResult.data ?? []).map((session) => session.user_id).filter(Boolean),
       );
-      const activityRows = [
-        ...(auditResult.data ?? []).map((row) => ({
-          id: `audit-${row.id}`,
-          person: row.changed_by ? people.get(row.changed_by) ?? "Unknown" : "Unknown",
-          message: `${row.action.toLowerCase()} ${String(row.table_name).replace(/_/g, " ")}`,
-          timestamp: row.changed_at,
-        })),
-        ...(sessionResult.data ?? []).map((row) => ({
-          id: `session-${row.id}`,
-          person: people.get(row.user_id) ?? "Unknown",
-          message: "logged in",
-          timestamp: row.started_at,
-        })),
-      ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      return { activities: activityRows.slice(0, 6) };
+      return {
+        present: employees.filter((employee) => presentIds.has(employee.id)),
+        absent: employees.filter((employee) => !presentIds.has(employee.id)),
+      };
+    },
+  });
+  const topCallers = useQuery({
+    queryKey: ["dashboard-top-callers-today", today],
+    queryFn: async () => {
+      const callers = new Map<string, { id: string; name: string; count: number }>();
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("jobs")
+          .select("call_taken_by, taken_by:profiles!jobs_call_taken_by_fkey ( full_name ), site:sites!inner ( is_dummy )")
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("site.is_dummy", false)
+          .eq("job_date", today)
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+
+        for (const row of data ?? []) {
+          if (!row.call_taken_by) continue;
+          const name = row.taken_by?.[0]?.full_name || "Unknown employee";
+          const caller = callers.get(row.call_taken_by);
+          if (caller) caller.count += 1;
+          else callers.set(row.call_taken_by, { id: row.call_taken_by, name, count: 1 });
+        }
+        if ((data ?? []).length < pageSize) break;
+      }
+      return [...callers.values()]
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .slice(0, 5);
     },
     enabled: profile?.role === "team_lead" || profile?.role === "admin",
   });
+  useEffect(() => {
+    if (!attendanceOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAttendanceOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [attendanceOpen]);
   const rangeLabel = formatRangeLabel(selectedRange.start, selectedDay);
   const kolkata = kolkataDate();
 
@@ -186,10 +214,10 @@ export default function HomePage() {
   );
   const statsLoading = stats.isPending && !stats.data;
   const statsUnavailable = stats.isError && !stats.data;
-  const totalJobs = stats.data?.totalJobsThisMonth ?? 0;
-  const completedJobs = statusRows.find((row) => row.name === "Completed")?.count ?? 0;
-  const completionRate = totalJobs
-    ? `${Math.round((completedJobs / totalJobs) * 100)}%`
+  const totalJobsToday = stats.data?.jobsToday ?? 0;
+  const completedJobsToday = stats.data?.completedToday ?? 0;
+  const completionRate = totalJobsToday
+    ? `${Math.round((completedJobsToday / totalJobsToday) * 100)}%`
     : "No jobs";
 
   return (
@@ -237,14 +265,33 @@ export default function HomePage() {
         {" "}<button type="button" className="secondary" onClick={() => void stats.refetch()}>Retry</button>
       </div>}
 
+      {profile.role !== "support" && (
+        <section className="dashboard-kpi-group" aria-labelledby="dashboard-today-heading">
+          <div className="dashboard-kpi-group-heading">
+            <div>
+              <p className="dashboard-eyebrow">Today</p>
+              <h2 id="dashboard-today-heading">Today</h2>
+            </div>
+          </div>
+          <div className="kpi-row premium-kpi-row" aria-label="Today metrics">
+            <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Logged In Today" value={attendance.data?.present.length} icon="activity" tone="blue" onClick={() => setAttendanceOpen(true)} isLoading={attendance.isPending && !attendance.data} isUnavailable={attendance.isError && !attendance.data} />
+            <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to={`/jobs?dateFrom=${today}&dateTo=${today}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to={`/jobs?dateFrom=${today}&dateTo=${today}&finalStatus=Completed`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Handover Pending Today" value={stats.data?.handoverPendingToday} icon="clipboard-list" tone="warn" to={`/jobs?dateFrom=${today}&dateTo=${today}&handover=Pending`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Material Pending Today" value={stats.data?.materialPendingToday} icon="smartphone" tone="bad" to={`/reports?tab=hardware&pending=1&dateFrom=${today}&dateTo=${today}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Live Today" value={stats.data?.liveToday} icon="chart" tone="ok" to={`/jobs?dateFrom=${today}&dateTo=${today}&finalStatus=Live`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          </div>
+        </section>
+      )}
       <section className="dashboard-kpi-group" aria-labelledby="dashboard-overview-heading">
         <div className="dashboard-kpi-group-heading">
           <div>
-            <p className="dashboard-eyebrow">Sites &amp; jobs</p>
-            <h2 id="dashboard-overview-heading">Overview</h2>
+            <p className="dashboard-eyebrow">Reporting period</p>
+            <h2 id="dashboard-overview-heading">Sites &amp; Jobs Overview</h2>
           </div>
         </div>
-        <div className="kpi-row premium-kpi-row" aria-label="Overview metrics">
+        <div className="kpi-row premium-kpi-row" aria-label="Sites and jobs overview metrics">
           <KpiCard label="Active sites" value={stats.data?.activeSites} icon="building" tone="blue" to="/sites?status=Active" isLoading={statsLoading} isUnavailable={statsUnavailable} />
           <KpiCard label="Total Job" value={stats.data?.totalJobsThisMonth} icon="clipboard-list" tone="neutral" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
           <KpiCard label="Total Live" value={stats.data?.completedThisMonth} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
@@ -252,22 +299,46 @@ export default function HomePage() {
           <KpiCard label="Material Status" value={stats.data?.pendingMaterial} icon="smartphone" tone="bad" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
         </div>
       </section>
-      {profile.role !== "support" && (
-        <section className="dashboard-kpi-group" aria-labelledby="dashboard-people-heading">
-          <div className="dashboard-kpi-group-heading">
-            <div>
-              <p className="dashboard-eyebrow">Workforce &amp; delivery</p>
-              <h2 id="dashboard-people-heading">People &amp; Workload</h2>
+      {attendanceOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setAttendanceOpen(false)}>
+          <section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-title">
+            <div className="attendance-modal-heading">
+              <h2 id="attendance-title">Logged In Today</h2>
+              <button type="button" className="secondary" onClick={() => setAttendanceOpen(false)}>Close</button>
             </div>
-          </div>
-          <div className="kpi-row premium-kpi-row" aria-label="People and workload metrics">
-            <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Logged In Today" value={stats.data?.loggedInToday} icon="activity" tone="blue" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Pending Work" value={stats.data ? stats.data.pendingHandover + stats.data.pendingMaterial : undefined} icon="clipboard-list" tone="warn" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          </div>
-        </section>
+            {attendance.isError ? (
+              <div className="banner error" role="alert">
+                Could not load today&apos;s attendance.
+                {" "}<button type="button" className="secondary" onClick={() => void attendance.refetch()}>Retry</button>
+              </div>
+            ) : attendance.isPending ? (
+              <div className="empty-state compact" role="status">Loading attendance…</div>
+            ) : (
+              <div className="attendance-lists">
+                {([
+                  { id: "present", title: "Present today", employees: attendance.data?.present ?? [] },
+                  { id: "absent", title: "Absent today", employees: attendance.data?.absent ?? [] },
+                ]).map((group) => (
+                  <section className="attendance-list-panel" key={group.id} aria-labelledby={`attendance-${group.id}-heading`}>
+                    <h3 id={`attendance-${group.id}-heading`}>{group.title}<span>{group.employees.length}</span></h3>
+                    {group.employees.length === 0 ? (
+                      <p className="attendance-empty">No employees in this list.</p>
+                    ) : (
+                      <ul className="attendance-list">
+                        {group.employees.map((employee) => (
+                          <li key={employee.id}>
+                            <Avatar name={employee.full_name || "Unknown employee"} size={32} />
+                            <span>{employee.full_name || "Unknown employee"}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
       <section className="card quick-actions">
         <div className="section-heading"><div><p className="dashboard-eyebrow">Shortcuts</p><h2>Quick Actions</h2></div></div>
@@ -337,24 +408,23 @@ export default function HomePage() {
       </section>
 
       {(profile.role === "team_lead" || profile.role === "admin") && (
-        <section className="card recent-activity-card">
+        <section className="card top-callers-card">
           <div className="section-heading">
-            <div><p className="dashboard-eyebrow">Audit feed</p><h2>Recent Activities</h2></div>
-            <Link className="link" to="/logs">View All →</Link>
+            <div><p className="dashboard-eyebrow">Today</p><h2>Top callers today</h2></div>
           </div>
-          {activities.isError ? (
-            <div className="banner error">Could not load recent activities.</div>
-          ) : activities.isPending ? (
+          {topCallers.isError ? (
+            <div className="banner error">Could not load today&apos;s top callers.</div>
+          ) : topCallers.isPending ? (
             <div className="activity-skeleton">{[1, 2, 3].map((item) => <span className="skeleton-bar" key={item} />)}</div>
-          ) : (activities.data?.activities.length ?? 0) === 0 ? (
-            <div className="empty-state compact"><Icon name="empty" /><span>No recent activities.</span></div>
+          ) : (topCallers.data?.length ?? 0) === 0 ? (
+            <div className="empty-state compact"><Icon name="empty" /><span>No calls taken today.</span></div>
           ) : (
-            <ol className="recent-activity-list">
-              {activities.data?.activities.slice(0, 6).map((activity) => (
-                <li key={activity.id}>
-                  <Avatar name={activity.person} size={34} />
-                  <div><strong>{activity.person}</strong><span>{activity.message.replace(`${activity.person} `, "")}</span></div>
-                  <time dateTime={activity.timestamp}>{new Date(activity.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}</time>
+            <ol className="top-callers-list">
+              {topCallers.data?.map((caller) => (
+                <li key={caller.id}>
+                  <Avatar name={caller.name} size={34} />
+                  <div><strong>{caller.name}</strong><span>{caller.count === 1 ? "call" : "calls"} taken today</span></div>
+                  <strong className="top-caller-count">{caller.count}</strong>
                 </li>
               ))}
             </ol>

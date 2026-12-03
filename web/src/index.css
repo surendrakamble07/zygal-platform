@@ -1114,14 +1114,23 @@ svg.topbar-action-icon {
   align-items: stretch;
 }
 .sidebar {
+  position: sticky;
+  top: 72px;
+  align-self: flex-start;
   width: 246px;
+  height: calc(100vh - 72px);
   flex-shrink: 0;
   padding: 26px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
   background: var(--sidebar-bg);
   border-right: 1px solid color-mix(in srgb, var(--sidebar-bg) 78%, white);
+}
+.sidebar::-webkit-scrollbar {
+  display: none;
 }
 .sidebar a {
   position: relative;
@@ -2266,14 +2275,16 @@ textarea {
     flex-direction: column;
   }
   .sidebar {
+    position: static;
     width: 100%;
+    height: auto;
     flex-direction: row;
     overflow-x: auto;
+    overflow-y: hidden;
     padding: 10px 14px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
     gap: 5px;
-    scrollbar-width: thin;
   }
   .sidebar a {
     white-space: nowrap;
@@ -2794,6 +2805,65 @@ textarea {
   text-decoration: none;
   color: inherit;
 }
+button.kpi-button {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.attendance-modal {
+  max-width: 860px;
+}
+.attendance-modal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.attendance-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.attendance-list-panel {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card);
+}
+.attendance-list-panel h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 0.95rem;
+}
+.attendance-list-panel h3 span {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.attendance-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(45vh, 380px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.attendance-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 0.86rem;
+}
+.attendance-empty {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
 .dashboard-summary-grid {
   display: grid;
   grid-template-columns: minmax(260px, 0.75fr) minmax(420px, 1.25fr);
@@ -2866,13 +2936,13 @@ textarea {
   font-size: 0.72rem;
   font-weight: 600;
 }
-.recent-activity-card { padding-bottom: 10px; }
-.recent-activity-list {
+.top-callers-card { padding-bottom: 10px; }
+.top-callers-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.recent-activity-list li {
+.top-callers-list li {
   min-height: 64px;
   display: grid;
   grid-template-columns: 34px 1fr auto;
@@ -2880,22 +2950,22 @@ textarea {
   gap: 10px;
   border-bottom: 1px solid var(--border);
 }
-.recent-activity-list li:last-child { border-bottom: 0; }
-.recent-activity-list li div {
+.top-callers-list li:last-child { border-bottom: 0; }
+.top-callers-list li div {
   display: flex;
   flex-direction: column;
   min-width: 0;
   font-size: 0.82rem;
 }
-.recent-activity-list li div span {
+.top-callers-list li div span {
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.recent-activity-list time {
+.top-caller-count {
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 1.05rem;
   white-space: nowrap;
 }
 .activity-skeleton {
@@ -3028,11 +3098,8 @@ textarea {
   .premium-kpi {
     min-height: 128px;
   }
-  .recent-activity-list li {
-    grid-template-columns: 34px 1fr;
-  }
-  .recent-activity-list time {
-    grid-column: 2;
+  .top-callers-list li {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
   }
   .profile-menu {
     right: -8px;

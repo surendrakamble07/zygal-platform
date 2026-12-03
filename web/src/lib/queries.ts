@@ -5,6 +5,13 @@ import type { Project, ProjectType, StateRow } from "./types";
 // Small lookup lists. Loaded once, then reused from the cache for 10 minutes.
 const LOOKUP_STALE_MS = 10 * 60 * 1000;
 
+export function getJoinedProjectName(
+  project: { name: string } | { name: string }[] | null | undefined,
+): string | null {
+  const resolvedProject = Array.isArray(project) ? project[0] : project;
+  return resolvedProject?.name ?? null;
+}
+
 export function useProjects() {
   return useQuery({
     queryKey: ["lookup", "projects"],
