@@ -1,4 +1,5 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { formatIndiaDateTime } from "../_shared/format-date-time.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -163,7 +164,7 @@ Deno.serve(async (req: Request) => {
           <h2>Employee Started a Break</h2>
           <p><strong>Employee:</strong> ${escapeHtml(fullName)}</p>
           <p><strong>Break Type:</strong> ${escapeHtml(breakEvent.break_type)}</p>
-          <p><strong>Started At:</strong> ${escapeHtml(startedAt.toISOString())}</p>
+          <p><strong>Started At:</strong> ${escapeHtml(formatIndiaDateTime(startedAt))}</p>
           <p><strong>Planned Duration:</strong> ${breakEvent.planned_minutes} minutes</p>
           <p><strong>Remark:</strong> ${escapeHtml(breakEvent.start_remark?.trim() || "")}</p>
         `,

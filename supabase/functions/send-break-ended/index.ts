@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@^9";
+import { formatIndiaDateTime } from "../_shared/format-date-time.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -288,8 +289,8 @@ Deno.serve(async (req: Request) => {
           text: [
             `Your ${claim.break_type} break has ended.`,
             "",
-            `Started: ${startedAt.toISOString()}`,
-            `Ended: ${endedAt.toISOString()}`,
+            `Started: ${formatIndiaDateTime(startedAt)}`,
+            `Ended: ${formatIndiaDateTime(endedAt)}`,
             `Planned duration: ${claim.planned_minutes} minutes`,
           ].join("\n"),
         });
@@ -373,8 +374,8 @@ Deno.serve(async (req: Request) => {
               text: [
                 `Employee: ${fullName}`,
                 `Break Type: ${claim.break_type}`,
-                `Started At: ${startedAt.toISOString()}`,
-                `Ended At: ${endedAt.toISOString()}`,
+                `Started At: ${formatIndiaDateTime(startedAt)}`,
+                `Ended At: ${formatIndiaDateTime(endedAt)}`,
                 `Actual Duration: ${actualDurationMinutes.toFixed(1)} minutes`,
                 `Planned Duration: ${claim.planned_minutes} minutes`,
                 `Remark: ${breakEvent.start_remark?.trim() || ""}`,

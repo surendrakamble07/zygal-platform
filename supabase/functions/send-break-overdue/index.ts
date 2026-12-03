@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@^9";
+import { formatIndiaDateTime } from "../_shared/format-date-time.ts";
 
 interface ClaimedBreak {
   break_event_id: number | string;
@@ -307,7 +308,7 @@ Deno.serve(async (req: Request) => {
             text: [
               `Employee: ${fullName}`,
               `Break Type: ${claimedBreak.break_type}`,
-              `Started At: ${startedAt.toISOString()}`,
+              `Started At: ${formatIndiaDateTime(startedAt)}`,
               `Planned Duration: ${claimedBreak.planned_minutes} minutes`,
               `Overdue By: ${overdueByMinutes.toFixed(1)} minutes`,
             ].join("\n"),
