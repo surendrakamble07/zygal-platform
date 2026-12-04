@@ -94,7 +94,7 @@ export const useMaterialProblems = () => useLookup("material_problems");
 export function useVendorTypes() {
   return useQuery({
     queryKey: ["lookup", "vendor_types"],
-    staleTime: LOOKUP_STALE_MS,
+    staleTime: 0,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("vendor_types")

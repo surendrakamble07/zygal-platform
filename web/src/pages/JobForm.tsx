@@ -140,6 +140,41 @@ function friendlySaveError(err: unknown): string {
   return friendlyJobError(err);
 }
 
+function friendlyActivityInsertError(
+  err: unknown,
+  sites: SiteAutocompleteOption[],
+): string {
+  const error = err as {
+    code?: string;
+    message?: string;
+    details?: string | null;
+  } | null;
+  if (error?.code !== "23503") return friendlySaveError(err);
+
+  const databaseText = [error.details, error.message].filter(Boolean).join(" ");
+  const keyMatch = /Key \(([^)]+)\)=\(([^)]+)\)/i.exec(databaseText);
+  const constraintField = /jobs_([a-z_]+)_fkey/i.exec(databaseText)?.[1];
+  const field = keyMatch?.[1] ?? constraintField;
+  const detail = error.details?.trim();
+
+  if (field === "site_id") {
+    const rejectedId = keyMatch?.[2];
+    const site = sites.find((selected) => selected.id === rejectedId);
+    const label = site?.branch_code ?? rejectedId ?? "selected site";
+    return `Site ${label} was rejected by the database in site_id.${
+      detail ? ` ${detail}` : ""
+    }`;
+  }
+  if (field) {
+    return `The database rejected Activity field ${field}.${
+      detail ? ` ${detail}` : ""
+    }`;
+  }
+  return `The database rejected an Activity foreign-key value: ${
+    error.message ?? "unknown database error"
+  }${detail ? ` ${detail}` : ""}`;
+}
+
 export default function JobForm({ job, onClose, onSaved }: Props) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -486,6 +521,82 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
     return data.id;
   }
 
+  async function validateActivitySites() {
+    const { data, error } = await supabase
+      .from("sites")
+      .select("id, branch_code, status, is_dummy, deleted_at")
+      .in("id", activitySites.map((site) => site.id));
+    if (error) throw error;
+
+    const currentSites = new Map((data ?? []).map((site) => [site.id, site]));
+    const invalidSites = activitySites.flatMap((site) => {
+      const current = currentSites.get(site.id);
+      if (!current) return [{ site, reason: "missing or unavailable" }];
+      const reasons = [
+        current.deleted_at ? "deleted" : "",
+        current.is_dummy ? "marked as test data" : "",
+        current.status !== "Active" ? "inactive" : "",
+      ].filter(Boolean);
+      return reasons.length ? [{ site, reason: reasons.join(" and ") }] : [];
+    });
+
+    if (invalidSites.length) {
+      throw new JobFormValidationError(
+        `${invalidSites.map(({ site, reason }) =>
+          `Site ${site.branch_code} is ${reason}`
+        ).join("; ")}. Remove the invalid site${invalidSites.length > 1 ? "s" : ""} and select active sites.`,
+      );
+    }
+  }
+
+  async function validateActivityVendor() {
+    if (!engineerName.trim()) return;
+    const vendor = engineerVendor.trim();
+    if (!vendor) return;
+
+    const { data, error } = await supabase
+      .from("vendor_types")
+      .select("name")
+      .eq("name", vendor)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+      throw new JobFormValidationError(
+        `Vendor "${vendor}" is not an active value in vendor_types. Choose an active vendor.`,
+      );
+    }
+  }
+
+  async function validateActivityStatuses() {
+    const [handover, final] = await Promise.all([
+      supabase
+        .from("handover_statuses")
+        .select("name")
+        .eq("name", "Completed")
+        .eq("is_active", true)
+        .maybeSingle(),
+      supabase
+        .from("final_statuses")
+        .select("name")
+        .eq("name", "Live")
+        .eq("is_active", true)
+        .maybeSingle(),
+    ]);
+    if (handover.error) throw handover.error;
+    if (final.error) throw final.error;
+    if (!handover.data) {
+      throw new JobFormValidationError(
+        'Activity handover_status "Completed" is not active in handover_statuses.',
+      );
+    }
+    if (!final.data) {
+      throw new JobFormValidationError(
+        'Activity final_status "Live" is not active in final_statuses.',
+      );
+    }
+  }
+
   function jobInsertRow(
     targetSiteId: string,
     engineerId: string | null,
@@ -512,10 +623,14 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
         if (!callTakenBy) {
           throw new JobFormValidationError("Choose who took the activity.");
         }
+        await validateActivitySites();
+        await validateActivityVendor();
+        await validateActivityStatuses();
         const savedEngineerId = await saveEngineerRecord();
+        await validateActivitySites();
         const activityStatuses = {
-          handoverStatus: "Done",
-          finalStatus: "Completed",
+          handoverStatus: "Completed",
+          finalStatus: "Live",
         };
         const { data, error: insertError } = await supabase
           .from("jobs")
@@ -879,7 +994,14 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
     },
     onError: (err) => {
       setUploadingSimPhoto(false);
-      toast.error(friendlySaveError(err));
+      if (!(err instanceof JobFormValidationError)) {
+        console.error("Job save failed:", err);
+      }
+      toast.error(
+        isActivityEntry
+          ? friendlyActivityInsertError(err, activitySites)
+          : friendlySaveError(err),
+      );
     },
   });
 
@@ -986,7 +1108,8 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       (type.is_active || type.id === siteValues?.projectTypeId),
   );
   const loading = isActivityEntry
-    ? callTypes.isLoading || engineers.isLoading || support.isLoading
+    ? callTypes.isLoading || engineers.isLoading || support.isLoading ||
+      vendorTypes.isLoading
     : callTypes.isLoading ||
       handoverStatuses.isLoading ||
       finalStatuses.isLoading ||
@@ -995,9 +1118,11 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       engineers.isLoading ||
       support.isLoading ||
       projectTypes.isLoading ||
-      existingSite.isLoading;
+      existingSite.isLoading ||
+      vendorTypes.isLoading;
   const lookupError = isActivityEntry
-    ? callTypes.isError || engineers.isError || support.isError
+    ? callTypes.isError || engineers.isError || support.isError ||
+      vendorTypes.isError
     : callTypes.isError ||
       handoverStatuses.isError ||
       finalStatuses.isError ||
@@ -1006,7 +1131,11 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
       engineers.isError ||
       support.isError ||
       projectTypes.isError ||
-      existingSite.isError;
+      existingSite.isError ||
+      vendorTypes.isError;
+  const vendorOptions = vendorTypes.isFetching || vendorTypes.isError
+    ? []
+    : vendorTypes.data ?? [];
   return (
     <div
       className="modal-backdrop"
@@ -1187,9 +1316,10 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                   <select
                     value={engineerVendor}
                     onChange={(e) => setEngineerVendorSelection(e.target.value)}
+                    disabled={vendorTypes.isFetching}
                   >
-                    <option value="">In-house</option>
-                    {vendorTypes.data?.map((vendor) => (
+                    <option value="">Select vendor</option>
+                    {vendorOptions.map((vendor) => (
                       <option key={vendor.name} value={vendor.name}>{vendor.name}</option>
                     ))}
                   </select>

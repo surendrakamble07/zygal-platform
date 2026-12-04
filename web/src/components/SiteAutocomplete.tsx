@@ -50,6 +50,7 @@ export default function SiteAutocomplete({
         )
         .is("deleted_at", null)
         .eq("is_dummy", false)
+        .eq("status", "Active")
         .or(`branch_code.ilike.*${clean}*,branch_name.ilike.*${clean}*`)
         .order("branch_code")
         .limit(10);
