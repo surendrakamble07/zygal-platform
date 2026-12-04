@@ -473,7 +473,6 @@ export default function Layout() {
                 </>
               )}
             </svg>
-            {theme === "dark" ? "Light mode" : "Dark mode"}
           </button>
           <div className="profile-menu-wrap" ref={profileMenuRef}>
             <button
