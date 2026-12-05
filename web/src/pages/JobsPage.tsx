@@ -485,7 +485,12 @@ export default function JobsPage() {
           <table>
             <thead>
               <tr>
-                <th>Job #</th>
+                <th
+                  aria-label="Job number: permanent unique reference, not a continuous count"
+                  title="Permanent unique reference, not a continuous count. Gaps can remain after deleted test jobs or failed inserts."
+                >
+                  Job # (ID)
+                </th>
                 {shownColumns.map((column) => <th key={column.id}>{column.label}</th>)}
                 {isAdmin && <th>Actions</th>}
               </tr>

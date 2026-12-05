@@ -118,13 +118,14 @@ export default function TicketDetailPage() {
     queryKey: ['ticket-project-access', profile?.id, ticket.data?.project_id],
     enabled: !!profile?.id && !!ticket.data && isLeadOrAdmin && profile.role !== 'admin',
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { count, error } = await supabase
         .from('profile_projects')
-        .select('project_id')
+        .select('project_id', { count: 'exact', head: true })
         .eq('profile_id', profile!.id)
         .eq('project_id', ticket.data!.project_id)
       if (error) throw error
-      return (data ?? []).length > 0
+      if (count === null) throw new Error('Project access check did not return a count.')
+      return count > 0
     },
   })
   const assignmentHistory = useQuery({

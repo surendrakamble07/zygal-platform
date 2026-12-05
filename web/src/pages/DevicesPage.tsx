@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import JSZip from "jszip";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../auth/auth-context";
 import PageHeader from "../components/PageHeader";
@@ -199,6 +198,7 @@ export default function DevicesPage() {
     if (!rows.length) return;
     setExporting(true);
     try {
+      const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
       const csvHeader = [
         "branch_code",

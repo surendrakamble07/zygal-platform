@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase'
 
 const PAGE_SIZE = 50
 const ROW_LIMIT = 200
+const INITIAL_ROW_LIMIT = PAGE_SIZE * 2
 
 type FeedType = 'login' | 'data' | 'job-status' | 'break' | 'availability'
 type FilterType = 'all' | FeedType
@@ -76,6 +77,7 @@ interface Activity {
 interface ActivityData {
   activities: Activity[]
   limited: boolean
+  totalCount: number
 }
 
 const ENTITY_NAMES: Record<string, string> = {
@@ -135,7 +137,22 @@ function relativeTime(value: string): string {
   return new Date(value).toLocaleDateString()
 }
 
-async function loadActivityFeed(dateFrom: string, dateTo: string): Promise<ActivityData> {
+function requireCount(count: number | null): number {
+  if (count === null) throw new Error('The activity query did not return an exact row count.')
+  return count
+}
+
+async function loadActivityFeed(
+  dateFrom: string,
+  dateTo: string,
+  type: FilterType,
+  page: number,
+  searchMode: boolean,
+): Promise<ActivityData> {
+  const includes = (feedType: FeedType) => type === 'all' || type === feedType
+  const rowLimit = searchMode
+    ? ROW_LIMIT
+    : Math.min(ROW_LIMIT, INITIAL_ROW_LIMIT + page * PAGE_SIZE)
   const [
     auditResult,
     sessionStartResult,
@@ -145,78 +162,78 @@ async function loadActivityFeed(dateFrom: string, dateTo: string): Promise<Activ
     breakEndResult,
     availabilityResult,
   ] = await Promise.all([
-    (() => {
+    includes('data') ? (() => {
       let query = supabase
         .from('audit_log')
-        .select('id, table_name, action, old_data, new_data, changed_by, changed_at')
+        .select('id, table_name, action, old_data, new_data, changed_by, changed_at', { count: 'exact' })
         .order('changed_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('changed_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('changed_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('login') ? (() => {
       let query = supabase
         .from('user_sessions')
-        .select('id, user_id, started_at')
+        .select('id, user_id, started_at', { count: 'exact' })
         .order('started_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('started_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('started_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('login') ? (() => {
       let query = supabase
         .from('user_sessions')
-        .select('id, user_id, ended_at, end_reason')
+        .select('id, user_id, ended_at, end_reason', { count: 'exact' })
         .not('ended_at', 'is', null)
         .order('ended_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('ended_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('ended_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('job-status') ? (() => {
       let query = supabase
         .from('job_status_history')
-        .select('id, job_id, field_name, old_value, new_value, changed_by, changed_at')
+        .select('id, job_id, field_name, old_value, new_value, changed_by, changed_at', { count: 'exact' })
         .order('changed_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('changed_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('changed_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('break') ? (() => {
       let query = supabase
         .from('break_events')
-        .select('id, user_id, break_type, started_at')
+        .select('id, user_id, break_type, started_at', { count: 'exact' })
         .order('started_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('started_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('started_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('break') ? (() => {
       let query = supabase
         .from('break_events')
-        .select('id, user_id, break_type, started_at, ended_at')
+        .select('id, user_id, break_type, started_at, ended_at', { count: 'exact' })
         .not('ended_at', 'is', null)
         .order('ended_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('ended_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('ended_at', nextDayStart(dateTo))
       return query
-    })(),
-    (() => {
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
+    includes('availability') ? (() => {
       let query = supabase
         .from('availability_status')
-        .select('user_id, status, remark, updated_at')
+        .select('user_id, status, remark, updated_at', { count: 'exact' })
         .order('updated_at', { ascending: false })
-        .limit(ROW_LIMIT)
+        .range(0, rowLimit - 1)
       if (dateFrom) query = query.gte('updated_at', dayStart(dateFrom))
       if (dateTo) query = query.lt('updated_at', nextDayStart(dateTo))
       return query
-    })(),
+    })() : Promise.resolve({ data: [], error: null, count: 0 }),
   ])
 
   if (auditResult.error) throw auditResult.error
@@ -234,6 +251,13 @@ async function loadActivityFeed(dateFrom: string, dateTo: string): Promise<Activ
   const breakStartRows = breakStartResult.data as BreakStartRow[]
   const breakEndRows = breakEndResult.data as BreakEndRow[]
   const availabilityRows = availabilityResult.data as AvailabilityActivityRow[]
+  const auditCount = requireCount(auditResult.count)
+  const sessionStartCount = requireCount(sessionStartResult.count)
+  const sessionEndCount = requireCount(sessionEndResult.count)
+  const statusCount = requireCount(statusResult.count)
+  const breakStartCount = requireCount(breakStartResult.count)
+  const breakEndCount = requireCount(breakEndResult.count)
+  const availabilityCount = requireCount(availabilityResult.count)
   const profileIds = [...new Set([
     ...auditRows.map((row) => row.changed_by),
     ...sessionStartRows.map((row) => row.user_id),
@@ -374,14 +398,20 @@ async function loadActivityFeed(dateFrom: string, dateTo: string): Promise<Activ
 
   return {
     activities,
-    limited: auditRows.length === ROW_LIMIT
-      || sessionStartRows.length === ROW_LIMIT
-      || sessionEndRows.length === ROW_LIMIT
-      || sessionStartRows.length + sessionEndRows.length > ROW_LIMIT
-      || statusRows.length === ROW_LIMIT
-      || breakStartRows.length === ROW_LIMIT
-      || breakEndRows.length === ROW_LIMIT
-      || availabilityRows.length === ROW_LIMIT,
+    totalCount: (includes('data') ? Math.min(auditCount, ROW_LIMIT) : 0)
+      + (includes('login') ? Math.min(sessionStartCount + sessionEndCount, ROW_LIMIT) : 0)
+      + (includes('job-status') ? Math.min(statusCount, ROW_LIMIT) : 0)
+      + (includes('break') ? Math.min(breakStartCount, ROW_LIMIT) + Math.min(breakEndCount, ROW_LIMIT) : 0)
+      + (includes('availability') ? Math.min(availabilityCount, ROW_LIMIT) : 0),
+    limited: (includes('data') && auditCount >= ROW_LIMIT)
+      || (includes('login') && (
+        sessionStartCount >= ROW_LIMIT
+        || sessionEndCount >= ROW_LIMIT
+        || sessionStartCount + sessionEndCount > ROW_LIMIT
+      ))
+      || (includes('job-status') && statusCount >= ROW_LIMIT)
+      || (includes('break') && (breakStartCount >= ROW_LIMIT || breakEndCount >= ROW_LIMIT))
+      || (includes('availability') && availabilityCount >= ROW_LIMIT),
   }
 }
 
@@ -391,9 +421,10 @@ export default function LogsPage() {
   const [type, setType] = useState<FilterType>('all')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
+  const searchMode = search.trim().length > 0
   const logs = useQuery({
-    queryKey: ['activity-logs', dateFrom, dateTo],
-    queryFn: () => loadActivityFeed(dateFrom, dateTo),
+    queryKey: ['activity-logs', dateFrom, dateTo, type, page, searchMode],
+    queryFn: () => loadActivityFeed(dateFrom, dateTo, type, page, searchMode),
   })
 
   const filtered = useMemo(() => {
@@ -404,7 +435,8 @@ export default function LogsPage() {
     )
   }, [logs.data, search, type])
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-  const pageCount = Math.ceil(filtered.length / PAGE_SIZE)
+  const totalCount = searchMode ? filtered.length : logs.data?.totalCount ?? 0
+  const pageCount = Math.ceil(totalCount / PAGE_SIZE)
 
   function updateFilter<T>(setter: (value: T) => void, value: T) {
     setter(value)
@@ -416,7 +448,7 @@ export default function LogsPage() {
       <PageHeader
         title="Activity logs"
         description="Recent account, data, and job status activity. Availability shows each user's latest update."
-        actions={<span className="muted small">{filtered.length} activities</span>}
+        actions={<span className="muted small">{totalCount} activities</span>}
       />
 
       <div className="filters">
@@ -489,7 +521,7 @@ export default function LogsPage() {
           {pageCount > 1 && (
             <div className="head-row log-pagination">
               <span className="muted small">
-                Showing {page * PAGE_SIZE + 1}-{Math.min((page + 1) * PAGE_SIZE, filtered.length)} of {filtered.length}
+                Showing {page * PAGE_SIZE + 1}-{Math.min((page + 1) * PAGE_SIZE, totalCount)} of {totalCount}
               </span>
               <div className="actions">
                 <button className="secondary" disabled={page === 0} onClick={() => setPage((current) => current - 1)}>Previous</button>

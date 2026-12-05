@@ -291,13 +291,12 @@ export default function TicketsPage() {
       if (selectedSites.length === 0) throw new Error('Select at least one site.')
 
       if (!skipActiveTicketCheck) {
-        let foundActiveTicket = false
-        for (const siteId of selectedSites) {
+        const activeTicketChecks = await Promise.all(selectedSites.map(async (siteId) => {
           const { data, error } = await supabase.rpc('site_has_active_ticket', { p_site_id: siteId })
           if (error) throw error
-          if (data) foundActiveTicket = true
-        }
-        if (foundActiveTicket) return { requiresConfirmation: true, count: 0 }
+          return data
+        }))
+        if (activeTicketChecks.some(Boolean)) return { requiresConfirmation: true, count: 0 }
       }
 
       const { data: plan, error: planError } = await supabase
