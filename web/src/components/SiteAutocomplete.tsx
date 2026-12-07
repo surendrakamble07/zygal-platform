@@ -43,19 +43,40 @@ export default function SiteAutocomplete({
     enabled: debouncedSearch.length > 0,
     queryFn: async () => {
       const clean = debouncedSearch.replace(/[%_]/g, "\\$&");
-      const { data, error } = await supabase
-        .from("sites")
-        .select(
-          "id, branch_code, branch_name, project:projects!sites_project_id_fkey(name)",
-        )
-        .is("deleted_at", null)
-        .eq("is_dummy", false)
-        .eq("status", "Active")
-        .or(`branch_code.ilike.*${clean}*,branch_name.ilike.*${clean}*`)
-        .order("branch_code")
-        .limit(10);
-      if (error) throw error;
-      return (data ?? []).map((site) => ({
+      const select = "id, branch_code, branch_name, project:projects!sites_project_id_fkey(name)";
+      const exactFilter = `branch_code.ilike.${clean},branch_name.ilike.${clean}`;
+      const containsFilter = `branch_code.ilike.*${clean}*,branch_name.ilike.*${clean}*`;
+      const [exact, matching] = await Promise.all([
+        supabase
+          .from("sites")
+          .select(select)
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("status", "Active")
+          .or(exactFilter)
+          .order("branch_code")
+          .limit(50),
+        supabase
+          .from("sites")
+          .select(select)
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("status", "Active")
+          .or(containsFilter)
+          .order("branch_code")
+          .limit(50),
+      ]);
+      if (exact.error) throw exact.error;
+      if (matching.error) throw matching.error;
+
+      const orderedSites = [
+        ...(exact.data ?? []),
+        ...(matching.data ?? []).filter(
+          (site) => !(exact.data ?? []).some((exactSite) => exactSite.id === site.id),
+        ),
+      ].slice(0, 50);
+
+      return orderedSites.map((site) => ({
         id: site.id as string,
         branch_code: site.branch_code as string,
         branch_name: site.branch_name as string | null,
@@ -111,7 +132,7 @@ export default function SiteAutocomplete({
         </span>
       ) : sites.isSuccess && debouncedSearch && !sites.data.length ? (
         <span className="hint bad" role="status">
-          No matching site — add it under Sites first.
+          No active matching site — check its status under Sites or add it there first.
         </span>
       ) : !selectedSite && searchText.trim() && sites.data?.length ? (
         <div className="site-autocomplete-results" role="listbox" aria-label="Matching sites">
