@@ -50,11 +50,20 @@ function Protected({ children }: { children: ReactNode }) {
 }
 
 // Convenience only: the database rules enforce who can really do what.
-function RoleGate({ roles, children }: { roles: Role[]; children: ReactNode }) {
+function RoleGate({
+  roles,
+  children,
+  allowLimited = true,
+}: {
+  roles: Role[]
+  children: ReactNode
+  allowLimited?: boolean
+}) {
   const location = useLocation()
   const { profile } = useAuth()
   if (!profile) return <Navigate to="/" replace />
   if (profile.role === 'other') {
+    if (!allowLimited) return <Navigate to="/" replace />
     const pageKey = location.pathname.replace(/^\//, '').replace(/\/$/, '') || 'dashboard'
     const allowed = profile.allowed_pages ?? []
     if (!allowed.includes(pageKey)) return <Navigate to="/" replace />
@@ -98,8 +107,22 @@ export default function App() {
                 <Route path="devices" element={<PageSuspense><DevicesPage /></PageSuspense>} />
                 <Route path="jobs" element={<PageSuspense><JobsPage /></PageSuspense>} />
                 <Route path="jobs/:jobId" element={<PageSuspense><JobDetail /></PageSuspense>} />
-                <Route path="tickets" element={<PageSuspense><TicketsPage /></PageSuspense>} />
-                <Route path="tickets/:ticketId" element={<PageSuspense><TicketDetailPage /></PageSuspense>} />
+                <Route
+                  path="tickets"
+                  element={
+                    <RoleGate roles={['support', 'team_lead', 'admin']} allowLimited={false}>
+                      <PageSuspense><TicketsPage /></PageSuspense>
+                    </RoleGate>
+                  }
+                />
+                <Route
+                  path="tickets/:ticketId"
+                  element={
+                    <RoleGate roles={['support', 'team_lead', 'admin']} allowLimited={false}>
+                      <PageSuspense><TicketDetailPage /></PageSuspense>
+                    </RoleGate>
+                  }
+                />
                 <Route path="notes" element={<PageSuspense><NotesPage /></PageSuspense>} />
                 <Route path="my-activity" element={<PageSuspense><MyActivityPage /></PageSuspense>} />
                 <Route
