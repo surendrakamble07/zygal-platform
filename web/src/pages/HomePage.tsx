@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth/auth-context";
 import {
   currentMonthStart,
+  kolkataDateRange,
   kolkataTodayDate,
   kolkataTodayRange,
   useDashboardStats,
@@ -107,6 +108,12 @@ function KpiCard({
   return <div className={className} aria-busy={isLoading}>{content}</div>;
 }
 
+function getProfileName(
+  profile: { full_name: string } | { full_name: string }[] | null | undefined,
+): string | undefined {
+  return Array.isArray(profile) ? profile[0]?.full_name : profile?.full_name;
+}
+
 export default function HomePage() {
   const { profile } = useAuth();
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonthStart().slice(0, 7));
@@ -122,10 +129,17 @@ export default function HomePage() {
     const nextMonth = new Date(year, month, 1);
     return { start: monthStart, end: toDateInputValue(nextMonth) };
   }, [selectedDay, selectedMonth]);
-  const stats = useDashboardStats(selectedRange);
+  const dailyDate = selectedDay || today;
+  const rangeLabel = formatRangeLabel(selectedRange.start, selectedDay);
+  const dailyLabel = selectedDay ? rangeLabel : "Today";
+  const dailyPhrase = selectedDay ? `on ${rangeLabel}` : "today";
+  const dailyRange = selectedDay
+    ? kolkataDateRange(selectedRange.start, selectedRange.end)
+    : todayRange;
+  const stats = useDashboardStats(selectedRange, dailyRange);
   const projectDashboard = useProjectDashboard();
   const attendance = useQuery({
-    queryKey: ["dashboard-today-attendance", today],
+    queryKey: ["dashboard-attendance", dailyDate],
     enabled: Boolean(profile && profile.role !== "support"),
     queryFn: async () => {
       const [employeesResult, sessionsResult] = await Promise.all([
@@ -138,8 +152,8 @@ export default function HomePage() {
         supabase
           .from("user_sessions")
           .select("user_id")
-          .gte("started_at", todayRange.start)
-          .lt("started_at", todayRange.end),
+          .gte("started_at", dailyRange.start)
+          .lt("started_at", dailyRange.end),
       ]);
       if (employeesResult.error) throw employeesResult.error;
       if (sessionsResult.error) throw sessionsResult.error;
@@ -154,7 +168,7 @@ export default function HomePage() {
     },
   });
   const topCallers = useQuery({
-    queryKey: ["dashboard-top-callers-today", today],
+    queryKey: ["dashboard-top-callers", dailyDate],
     queryFn: async () => {
       const callers = new Map<string, { id: string; name: string; count: number }>();
       const pageSize = 1000;
@@ -165,13 +179,13 @@ export default function HomePage() {
           .is("deleted_at", null)
           .eq("is_dummy", false)
           .eq("site.is_dummy", false)
-          .eq("job_date", today)
+          .eq("job_date", dailyDate)
           .range(offset, offset + pageSize - 1);
         if (error) throw error;
 
         for (const row of data ?? []) {
           if (!row.call_taken_by) continue;
-          const name = row.taken_by?.[0]?.full_name || "Unknown employee";
+          const name = getProfileName(row.taken_by) || "Unknown employee";
           const caller = callers.get(row.call_taken_by);
           if (caller) caller.count += 1;
           else callers.set(row.call_taken_by, { id: row.call_taken_by, name, count: 1 });
@@ -192,7 +206,6 @@ export default function HomePage() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [attendanceOpen]);
-  const rangeLabel = formatRangeLabel(selectedRange.start, selectedDay);
   const kolkata = kolkataDate();
 
   if (!profile) return null;
@@ -269,18 +282,18 @@ export default function HomePage() {
         <section className="dashboard-kpi-group" aria-labelledby="dashboard-today-heading">
           <div className="dashboard-kpi-group-heading">
             <div>
-              <p className="dashboard-eyebrow">Today</p>
-              <h2 id="dashboard-today-heading">Today</h2>
+              <p className="dashboard-eyebrow">{dailyLabel}</p>
+              <h2 id="dashboard-today-heading">{dailyLabel}</h2>
             </div>
           </div>
-          <div className="kpi-row premium-kpi-row" aria-label="Today metrics">
+          <div className="kpi-row premium-kpi-row" aria-label={`${dailyLabel} metrics`}>
             <KpiCard label="Active Employees" value={stats.data?.activeEmployees} icon="users" tone="teal" to="/users" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Logged In Today" value={attendance.data?.present.length} icon="activity" tone="blue" onClick={() => setAttendanceOpen(true)} isLoading={attendance.isPending && !attendance.data} isUnavailable={attendance.isError && !attendance.data} />
-            <KpiCard label="Jobs Today" value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to={`/jobs?dateFrom=${today}&dateTo=${today}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to={`/jobs?dateFrom=${today}&dateTo=${today}&finalStatus=Completed`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Handover Pending Today" value={stats.data?.handoverPendingToday} icon="clipboard-list" tone="warn" to={`/jobs?dateFrom=${today}&dateTo=${today}&handover=Pending`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Material Pending Today" value={stats.data?.materialPendingToday} icon="smartphone" tone="bad" to={`/reports?tab=hardware&pending=1&dateFrom=${today}&dateTo=${today}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
-            <KpiCard label="Live Today" value={stats.data?.liveToday} icon="chart" tone="ok" to={`/jobs?dateFrom=${today}&dateTo=${today}&finalStatus=Live`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label={`Logged In ${dailyLabel}`} value={attendance.data?.present.length} icon="activity" tone="blue" onClick={() => setAttendanceOpen(true)} isLoading={attendance.isPending && !attendance.data} isUnavailable={attendance.isError && !attendance.data} />
+            <KpiCard label={`Jobs ${dailyLabel}`} value={stats.data?.jobsToday} icon="clipboard-list" tone="purple" to={`/jobs?dateFrom=${dailyDate}&dateTo=${dailyDate}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label="Completion Rate" value={completionRate} icon="chart" tone="ok" to={`/jobs?dateFrom=${dailyDate}&dateTo=${dailyDate}&finalStatus=Completed`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label={`Handover Pending ${dailyLabel}`} value={stats.data?.handoverPendingToday} icon="clipboard-list" tone="warn" to={`/jobs?dateFrom=${dailyDate}&dateTo=${dailyDate}&handover=Pending`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label={`Material Pending ${dailyLabel}`} value={stats.data?.materialPendingToday} icon="smartphone" tone="bad" to={`/reports?tab=hardware&pending=1&dateFrom=${dailyDate}&dateTo=${dailyDate}`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
+            <KpiCard label={`Live ${dailyLabel}`} value={stats.data?.liveToday} icon="chart" tone="ok" to={`/jobs?dateFrom=${dailyDate}&dateTo=${dailyDate}&finalStatus=Live`} isLoading={statsLoading} isUnavailable={statsUnavailable} />
           </div>
         </section>
       )}
@@ -303,7 +316,7 @@ export default function HomePage() {
         <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setAttendanceOpen(false)}>
           <section className="modal attendance-modal" role="dialog" aria-modal="true" aria-labelledby="attendance-title">
             <div className="attendance-modal-heading">
-              <h2 id="attendance-title">Logged In Today</h2>
+              <h2 id="attendance-title">Logged In {dailyLabel}</h2>
               <button type="button" className="secondary" onClick={() => setAttendanceOpen(false)}>Close</button>
             </div>
             {attendance.isError ? (
@@ -316,8 +329,8 @@ export default function HomePage() {
             ) : (
               <div className="attendance-lists">
                 {([
-                  { id: "present", title: "Present today", employees: attendance.data?.present ?? [] },
-                  { id: "absent", title: "Absent today", employees: attendance.data?.absent ?? [] },
+                  { id: "present", title: `Logged in ${dailyPhrase}`, employees: attendance.data?.present ?? [] },
+                  { id: "absent", title: `Not logged in ${dailyPhrase}`, employees: attendance.data?.absent ?? [] },
                 ]).map((group) => (
                   <section className="attendance-list-panel" key={group.id} aria-labelledby={`attendance-${group.id}-heading`}>
                     <h3 id={`attendance-${group.id}-heading`}>{group.title}<span>{group.employees.length}</span></h3>
@@ -351,26 +364,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="dashboard-summary-grid">
-        <section className="card today-summary">
-          <div className="section-heading"><div><p className="dashboard-eyebrow">Operations</p><h2>Today’s Work Summary</h2></div></div>
-          <div className="summary-rows">
-            {[
-              { label: "Jobs created today", count: stats.data?.jobsToday, icon: "clipboard-list" as IconName, to: "/jobs" },
-              { label: "Jobs completed today", count: stats.data?.completedToday, icon: "chart" as IconName, to: "/jobs?finalStatus=Completed" },
-              { label: "Live jobs today", count: stats.data?.liveToday, icon: "clipboard-list" as IconName, to: "/jobs?finalStatus=Live" },
-              { label: "Pending jobs today", count: stats.data?.pendingToday, icon: "list" as IconName, to: "/jobs?finalStatus=Pending" },
-            ].map((row) => (
-              <Link className="summary-row" to={row.to} key={row.label}>
-                <span className="summary-icon"><Icon name={row.icon} size={18} /></span>
-                <span>{row.label}</span>
-                <strong>{row.count ?? (stats.isLoading ? "..." : "—")}</strong>
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        <section className="card final-status-card">
+      <section className="card final-status-card">
           <div className="section-heading"><div><p className="dashboard-eyebrow">Reporting period</p><h2>Final Status Overview</h2></div><strong className="section-total">{stats.data ? totalStatusCount : "—"}</strong></div>
           {!stats.data ? (
             <div className="empty-state compact" role={stats.isError ? "alert" : "status"}>
@@ -404,26 +398,25 @@ export default function HomePage() {
               </ul>
             </div>
           )}
-        </section>
       </section>
 
       {(profile.role === "team_lead" || profile.role === "admin") && (
         <section className="card top-callers-card">
           <div className="section-heading">
-            <div><p className="dashboard-eyebrow">Today</p><h2>Top callers today</h2></div>
+            <div><p className="dashboard-eyebrow">{dailyLabel}</p><h2>Top callers {dailyPhrase}</h2></div>
           </div>
           {topCallers.isError ? (
             <div className="banner error">Could not load today&apos;s top callers.</div>
           ) : topCallers.isPending ? (
             <div className="activity-skeleton">{[1, 2, 3].map((item) => <span className="skeleton-bar" key={item} />)}</div>
           ) : (topCallers.data?.length ?? 0) === 0 ? (
-            <div className="empty-state compact"><Icon name="empty" /><span>No calls taken today.</span></div>
+            <div className="empty-state compact"><Icon name="empty" /><span>No calls taken {dailyPhrase}.</span></div>
           ) : (
             <ol className="top-callers-list">
               {topCallers.data?.map((caller) => (
                 <li key={caller.id}>
                   <Avatar name={caller.name} size={34} />
-                  <div><strong>{caller.name}</strong><span>{caller.count === 1 ? "call" : "calls"} taken today</span></div>
+                  <div><strong>{caller.name}</strong><span>{caller.count === 1 ? "call" : "calls"} taken {dailyPhrase}</span></div>
                   <strong className="top-caller-count">{caller.count}</strong>
                 </li>
               ))}

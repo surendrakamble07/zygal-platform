@@ -68,11 +68,22 @@ export function kolkataTodayRange(): { start: string; end: string } {
   return { start: `${today}T00:00:00+05:30`, end: `${tomorrow}T00:00:00+05:30` }
 }
 
-export function useDashboardStats(range: { start: string; end: string }) {
+export function kolkataDateRange(start: string, end: string): { start: string; end: string } {
+  return { start: `${start.slice(0, 10)}T00:00:00+05:30`, end: `${end.slice(0, 10)}T00:00:00+05:30` }
+}
+
+export function useDashboardStats(
+  range: { start: string; end: string },
+  dailyRange: { start: string; end: string } = kolkataTodayRange(),
+) {
   return useQuery({
-    queryKey: ['dashboard-stats', range.start, range.end],
+    queryKey: ['dashboard-stats', range.start, range.end, dailyRange.start, dailyRange.end],
     queryFn: async (): Promise<DashboardStats> => {
-      const today = kolkataTodayRange()
+      const dailyDates = {
+        start: dailyRange.start.slice(0, 10),
+        end: dailyRange.end.slice(0, 10),
+      }
+      const dailyTimestamps = kolkataDateRange(dailyDates.start, dailyDates.end)
       const [sitesActive, activeEmployees, loggedInSessions, jobsToday, completedToday, liveToday, handoverPendingToday, materialPendingToday, pendingToday, jobsThisMonth, pendingHandover, pendingMaterial, completed, statusBreakdown] =
         await Promise.all([
           supabase.from('sites').select('id', { count: 'exact', head: true }).is('deleted_at', null).eq('is_dummy', false).eq('status', 'Active'),
@@ -80,24 +91,24 @@ export function useDashboardStats(range: { start: string; end: string }) {
           supabase
             .from('user_sessions')
             .select('user_id')
-            .gte('started_at', today.start)
-            .lt('started_at', today.end),
+            .gte('started_at', dailyTimestamps.start)
+            .lt('started_at', dailyTimestamps.end),
           supabase
             .from('jobs')
             .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .gte('job_date', today.start.slice(0, 10))
-            .lt('job_date', today.end.slice(0, 10)),
+            .gte('job_date', dailyDates.start)
+            .lt('job_date', dailyDates.end),
           supabase
             .from('jobs')
             .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .gte('job_date', today.start.slice(0, 10))
-            .lt('job_date', today.end.slice(0, 10))
+            .gte('job_date', dailyDates.start)
+            .lt('job_date', dailyDates.end)
             .eq('final_status', 'Completed'),
           supabase
             .from('jobs')
@@ -105,8 +116,8 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .gte('job_date', today.start.slice(0, 10))
-            .lt('job_date', today.end.slice(0, 10))
+            .gte('job_date', dailyDates.start)
+            .lt('job_date', dailyDates.end)
             .eq('final_status', 'Live'),
           supabase
             .from('jobs')
@@ -114,8 +125,8 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .gte('job_date', today.start.slice(0, 10))
-            .lt('job_date', today.end.slice(0, 10))
+            .gte('job_date', dailyDates.start)
+            .lt('job_date', dailyDates.end)
             .eq('handover_status', 'Pending'),
           supabase
             .from('material_issues')
@@ -124,16 +135,16 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .eq('job.is_dummy', false)
             .is('job.deleted_at', null)
             .eq('job.site.is_dummy', false)
-            .gte('job.job_date', today.start.slice(0, 10))
-            .lt('job.job_date', today.end.slice(0, 10)),
+            .gte('job.job_date', dailyDates.start)
+            .lt('job.job_date', dailyDates.end),
           supabase
             .from('jobs')
             .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .gte('job_date', today.start.slice(0, 10))
-            .lt('job_date', today.end.slice(0, 10))
+            .gte('job_date', dailyDates.start)
+            .lt('job_date', dailyDates.end)
             .eq('final_status', 'Pending'),
           supabase
             .from('jobs')
@@ -149,13 +160,18 @@ export function useDashboardStats(range: { start: string; end: string }) {
             .is('deleted_at', null)
             .eq('is_dummy', false)
             .eq('site.is_dummy', false)
-            .eq('handover_status', 'Pending'),
+            .eq('handover_status', 'Pending')
+            .gte('job_date', range.start.slice(0, 10))
+            .lt('job_date', range.end.slice(0, 10)),
           supabase
             .from('material_issues')
-            .select('id, job:jobs!inner ( is_dummy, site:sites!inner ( is_dummy ) )', { count: 'exact', head: true })
+            .select('id, job:jobs!inner ( is_dummy, deleted_at, job_date, site:sites!inner ( is_dummy ) )', { count: 'exact', head: true })
             .eq('status', 'Pending')
             .eq('job.is_dummy', false)
-            .eq('job.site.is_dummy', false),
+            .is('job.deleted_at', null)
+            .eq('job.site.is_dummy', false)
+            .gte('job.job_date', range.start.slice(0, 10))
+            .lt('job.job_date', range.end.slice(0, 10)),
           supabase
             .from('jobs')
             .select('id, site:sites!inner ( is_dummy )', { count: 'exact', head: true })
