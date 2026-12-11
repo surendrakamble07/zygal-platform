@@ -16,6 +16,7 @@ interface Counts {
   sent: number;
   failed: number;
   skipped: number;
+  admin_skipped: number;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -106,6 +107,60 @@ function recipientMatches(value: unknown, recipient: string): boolean {
   return false;
 }
 
+async function queueClaimStillValid(
+  supabase: ReturnType<typeof createClient>,
+  breakEventId: string,
+  claimToken: string,
+): Promise<
+  | { state: "valid" }
+  | { state: "invalid" }
+  | { state: "read_error" }
+> {
+  const { data, error } = await supabase
+    .from("break_overdue_notifications")
+    .select("status, claim_token")
+    .eq("break_event_id", breakEventId)
+    .maybeSingle();
+
+  if (error) return { state: "read_error" };
+  if (!isRecord(data)
+      || data.status !== "sending"
+      || typeof data.claim_token !== "string"
+      || data.claim_token !== claimToken) {
+    return { state: "invalid" };
+  }
+
+  return { state: "valid" };
+}
+
+function sanitizePostgresErrorMessage(message: string): string {
+  const sanitized = message
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, "[REDACTED_UUID]")
+    .replace(/[A-Z0-9_-]{32,}/gi, "[REDACTED_TOKEN]");
+
+  return sanitized.length > 300
+    ? `${sanitized.slice(0, 297)}...`
+    : sanitized;
+}
+
+function logClaimRpcError(error: unknown): void {
+  let code = "UNKNOWN";
+  let message = "No PostgreSQL error message returned";
+
+  if (error && typeof error === "object") {
+    const fields = error as { code?: unknown; message?: unknown };
+    if (typeof fields.code === "string" && /^[A-Z0-9_-]{1,20}$/i.test(fields.code)) {
+      code = fields.code.toUpperCase();
+    }
+    if (typeof fields.message === "string") {
+      message = sanitizePostgresErrorMessage(fields.message);
+    }
+  }
+
+  console.error("Could not claim overdue notifications", { code, message });
+}
+
 async function parseEmptyJsonObject(req: Request): Promise<boolean> {
   const contentType = req.headers.get("content-type") ?? "";
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return false;
@@ -185,7 +240,13 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Server configuration error" }, 500);
   }
 
-  const counts: Counts = { claimed: 0, sent: 0, failed: 0, skipped: 0 };
+  const counts: Counts = {
+    claimed: 0,
+    sent: 0,
+    failed: 0,
+    skipped: 0,
+    admin_skipped: 0,
+  };
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
@@ -214,7 +275,14 @@ Deno.serve(async (req: Request) => {
     );
 
     if (claimError || !Array.isArray(claimedData)) {
-      console.error("Could not claim overdue notifications");
+      if (claimError) {
+        logClaimRpcError(claimError);
+      } else {
+        console.error("Could not claim overdue notifications", {
+          code: "INVALID_RPC_DATA",
+          message: "RPC returned no array",
+        });
+      }
       return json({ error: "Could not prepare overdue notifications" }, 500);
     }
 
@@ -271,6 +339,23 @@ Deno.serve(async (req: Request) => {
         console.error("Could not fetch employee name for overdue notification");
       }
 
+      const employeeClaimValidation = await queueClaimStillValid(
+        supabase,
+        breakEventId,
+        claimedBreak.claim_token,
+      );
+
+      if (employeeClaimValidation.state === "invalid") {
+        console.error("Overdue notification claim is invalid; skipping employee and admin emails");
+        counts.skipped++;
+        continue;
+      }
+      if (employeeClaimValidation.state === "read_error") {
+        console.error("Could not validate overdue notification claim; skipping employee and admin emails");
+        counts.skipped++;
+        continue;
+      }
+
       if (!isValidEmail(recipient)) {
         employeeDeliveryError = "Employee email address is missing or invalid.";
       } else {
@@ -297,31 +382,45 @@ Deno.serve(async (req: Request) => {
       }
 
       if (!adminEmail) {
+        counts.admin_skipped++;
         console.error("Overdue employee email was attempted, but ADMIN_NOTIFY_EMAIL is not configured");
       } else {
-        try {
-          const subjectName = fullName.replace(/[\r\n]+/g, " ");
-          const info = await transporter.sendMail({
-            from: smtpFrom,
-            to: adminEmail,
-            subject: `Overdue ${claimedBreak.break_type} Break Alert – ${subjectName}`,
-            text: [
-              `Employee: ${fullName}`,
-              `Break Type: ${claimedBreak.break_type}`,
-              `Started At: ${formatIndiaDateTime(startedAt)}`,
-              `Planned Duration: ${claimedBreak.planned_minutes} minutes`,
-              `Overdue By: ${overdueByMinutes.toFixed(1)} minutes`,
-            ].join("\n"),
-          });
-          const adminAccepted = Array.isArray(info.accepted)
-            && info.accepted.some((address: unknown) =>
-              recipientMatches(address, adminEmail)
-            );
-          if (!adminAccepted) {
-            console.error("SMTP did not accept the overdue admin email");
+        const adminClaimValidation = await queueClaimStillValid(
+          supabase,
+          breakEventId,
+          claimedBreak.claim_token,
+        );
+        if (adminClaimValidation.state === "invalid") {
+          counts.admin_skipped++;
+          console.error("Overdue notification claim is invalid; skipping admin email");
+        } else if (adminClaimValidation.state === "read_error") {
+          counts.admin_skipped++;
+          console.error("Could not validate overdue notification claim; skipping admin email");
+        } else {
+          try {
+            const subjectName = fullName.replace(/[\r\n]+/g, " ");
+            const info = await transporter.sendMail({
+              from: smtpFrom,
+              to: adminEmail,
+              subject: `Overdue ${claimedBreak.break_type} Break Alert – ${subjectName}`,
+              text: [
+                `Employee: ${fullName}`,
+                `Break Type: ${claimedBreak.break_type}`,
+                `Started At: ${formatIndiaDateTime(startedAt)}`,
+                `Planned Duration: ${claimedBreak.planned_minutes} minutes`,
+                `Overdue By: ${overdueByMinutes.toFixed(1)} minutes`,
+              ].join("\n"),
+            });
+            const adminAccepted = Array.isArray(info.accepted)
+              && info.accepted.some((address: unknown) =>
+                recipientMatches(address, adminEmail)
+              );
+            if (!adminAccepted) {
+              console.error("SMTP did not accept the overdue admin email");
+            }
+          } catch {
+            console.error("Overdue employee email was attempted, but the admin copy failed");
           }
-        } catch {
-          console.error("Overdue employee email was attempted, but the admin copy failed");
         }
       }
 
@@ -329,8 +428,8 @@ Deno.serve(async (req: Request) => {
         const { data: markedSent, error: markSentError } = await supabase.rpc(
           "mark_break_overdue_notification_sent",
           {
-            break_event_id: breakEventId,
-            claim_token: claimedBreak.claim_token,
+            p_break_event_id: breakEventId,
+            p_claim_token: claimedBreak.claim_token,
           },
         );
         if (markSentError || markedSent !== true) {
@@ -343,9 +442,9 @@ Deno.serve(async (req: Request) => {
         const { data: markedFailed, error: markFailedError } = await supabase.rpc(
           "mark_break_overdue_notification_failed",
           {
-            break_event_id: breakEventId,
-            claim_token: claimedBreak.claim_token,
-            error_text: employeeDeliveryError,
+            p_break_event_id: breakEventId,
+            p_claim_token: claimedBreak.claim_token,
+            p_error: employeeDeliveryError,
           },
         );
         if (markFailedError || markedFailed !== true) {

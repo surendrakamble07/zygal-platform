@@ -54,6 +54,7 @@ const NAV: NavItem[] = [
   { to: "/tickets", label: "Tickets", icon: "clipboard-list", tooltip: "Plans, assignments, and ticket reviews" },
   { to: "/notes", label: "My Notes", icon: "note" },
   { to: "/my-activity", label: "My Activity", icon: "activity", tooltip: "Your assigned tickets and completed work" },
+  { to: "/documents", label: "Documents", icon: "file", tooltip: "Shared files and project resources", roles: ["support", "team_lead", "admin"] },
   {
     to: "/reports",
     label: "Reports",

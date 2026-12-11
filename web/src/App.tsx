@@ -19,6 +19,7 @@ const NotesPage = lazy(() => import('./pages/NotesPage'))
 const MyActivityPage = lazy(() => import('./pages/MyActivityPage'))
 const TicketsPage = lazy(() => import('./pages/TicketsPage'))
 const TicketDetailPage = lazy(() => import('./pages/TicketDetailPage'))
+const DocumentsPage = lazy(() => import('./pages/DocumentsPage'))
 
 function PageSuspense({ children }: { children: ReactNode }) {
   return (
@@ -125,6 +126,14 @@ export default function App() {
                 />
                 <Route path="notes" element={<PageSuspense><NotesPage /></PageSuspense>} />
                 <Route path="my-activity" element={<PageSuspense><MyActivityPage /></PageSuspense>} />
+                <Route
+                  path="documents"
+                  element={
+                    <RoleGate roles={['support', 'team_lead', 'admin']}>
+                      <PageSuspense><DocumentsPage /></PageSuspense>
+                    </RoleGate>
+                  }
+                />
                 <Route
                   path="reports"
                   element={

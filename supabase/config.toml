@@ -445,3 +445,6 @@ entrypoint = "./functions/send-break-ended/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/send-break-start/index.ts"
+
+[functions.send-break-overdue]
+verify_jwt = false
