@@ -194,6 +194,8 @@ export default function TicketsPage() {
         .from('profiles')
         .select('id, full_name')
         .in('id', profileIds)
+        .eq('is_active', true)
+        .in('role', ['support', 'team_lead', 'admin'])
         .order('full_name')
       if (error) throw error
       return (data ?? []) as TicketEmployee[]

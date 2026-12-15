@@ -308,21 +308,11 @@ export default function TicketDetailPage() {
   const statusAction = useMutation({
     mutationFn: async ({ reason }: { reason: string }) => {
       if (!ticket.data) throw new Error('Ticket is unavailable.')
-      const { error: reviewError } = await supabase.from('ticket_reviews').insert({
-        ticket_id: ticket.data.id,
-        action: 'Cancelled',
-        remark: reason,
+      const { error } = await supabase.rpc('cancel_ticket', {
+        p_ticket_id: ticket.data.id,
+        p_reason: reason,
       })
-      if (reviewError) throw reviewError
-      const { error: updateError } = await supabase
-        .from('tickets')
-        .update({
-          status: 'Cancelled',
-          cancel_reason: reason,
-          cancelled_at: new Date().toISOString(),
-        })
-        .eq('id', ticket.data.id)
-      if (updateError) throw updateError
+      if (error) throw error
     },
     onSuccess: async () => {
       setCancelReason('')

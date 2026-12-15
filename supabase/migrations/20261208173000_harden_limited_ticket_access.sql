@@ -28,6 +28,11 @@ begin
   if to_regclass('public.profile_projects') is null then
     raise exception 'Required table public.profile_projects is missing';
   end if;
+  if to_regprocedure('public.close_ticket(uuid)') is null
+     or to_regprocedure('public.reopen_ticket(uuid,text)') is null
+     or to_regprocedure('public.mark_ticket_chat_read(uuid)') is null then
+    raise exception 'Required ticket review or chat function is missing';
+  end if;
 
   foreach v_table in array v_ticket_tables loop
     if to_regclass(format('public.%I', v_table)) is null then
@@ -57,9 +62,11 @@ as $$
     )
     or exists (
       select 1
-      from public.profile_projects
-      where profile_id = p_profile
-        and project_id = p_project
+      from public.profile_projects pp
+      join public.profiles pr on pr.id = pp.profile_id
+      where pp.profile_id = p_profile
+        and pp.project_id = p_project
+        and pr.is_active
     )
 $$;
 
@@ -145,6 +152,8 @@ as $$
 declare
   v_project uuid;
   v_employee_name text;
+  v_employee_is_active boolean;
+  v_employee_role text;
   v_project_name text;
 begin
   if auth.uid() is null or not public.is_lead() then
@@ -166,10 +175,27 @@ begin
       using errcode = '42501';
   end if;
 
+  select full_name, is_active, role::text
+  into v_employee_name, v_employee_is_active, v_employee_role
+  from public.profiles
+  where id = p_employee_id;
+
+  if not found then
+    raise exception 'Employee not found'
+      using errcode = '02000';
+  end if;
+
+  if not v_employee_is_active then
+    raise exception 'Inactive employees cannot be assigned tickets'
+      using errcode = '42501';
+  end if;
+
+  if v_employee_role not in ('support', 'team_lead', 'admin') then
+    raise exception 'Only active staff employees can be assigned tickets'
+      using errcode = '42501';
+  end if;
+
   if not public.profile_has_project_access_internal(p_employee_id, v_project) then
-    select full_name into v_employee_name
-    from public.profiles
-    where id = p_employee_id;
     select name into v_project_name
     from public.projects
     where id = v_project;
@@ -259,8 +285,6 @@ revoke all on function public.close_ticket(uuid) from public, anon;
 grant execute on function public.close_ticket(uuid) to authenticated, service_role;
 revoke all on function public.reopen_ticket(uuid, text) from public, anon;
 grant execute on function public.reopen_ticket(uuid, text) to authenticated, service_role;
-revoke all on function public.set_ticket_contributions(uuid, jsonb, text) from public, anon;
-grant execute on function public.set_ticket_contributions(uuid, jsonb, text) to authenticated, service_role;
 revoke all on function public.mark_ticket_chat_read(uuid) from public, anon;
 grant execute on function public.mark_ticket_chat_read(uuid) to authenticated, service_role;
 

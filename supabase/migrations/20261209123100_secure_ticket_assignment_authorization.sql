@@ -9,7 +9,8 @@ begin
   end if;
 
   if to_regprocedure('public.is_lead()') is null
-     or to_regprocedure('public.has_project_access(uuid, uuid)') is null then
+     or to_regprocedure('public.has_project_access(uuid, uuid)') is null
+     or to_regprocedure('public.profile_has_project_access_internal(uuid, uuid)') is null then
     raise exception 'Required ticket-assignment authorization functions are missing';
   end if;
 end
@@ -28,6 +29,7 @@ declare
   v_project uuid;
   v_employee_name text;
   v_employee_is_active boolean;
+  v_employee_role text;
   v_project_name text;
 begin
   if auth.uid() is null or not public.is_lead() then
@@ -49,8 +51,8 @@ begin
       using errcode = '42501';
   end if;
 
-  select full_name, is_active
-  into v_employee_name, v_employee_is_active
+  select full_name, is_active, role::text
+  into v_employee_name, v_employee_is_active, v_employee_role
   from public.profiles
   where id = p_employee_id;
 
@@ -64,7 +66,12 @@ begin
       using errcode = '42501';
   end if;
 
-  if not public.has_project_access(p_employee_id, v_project) then
+  if v_employee_role not in ('support', 'team_lead', 'admin') then
+    raise exception 'Only active staff employees can be assigned tickets'
+      using errcode = '42501';
+  end if;
+
+  if not public.profile_has_project_access_internal(p_employee_id, v_project) then
     select name into v_project_name
     from public.projects
     where id = v_project;

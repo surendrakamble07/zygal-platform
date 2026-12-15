@@ -5,9 +5,8 @@ declare
   v_columns text[];
 begin
   if to_regprocedure('public.is_lead()') is null
-     or to_regprocedure('public.has_project_access(uuid,uuid)') is null
-     or to_regprocedure('public.set_ticket_contributions(uuid,jsonb,text)') is null then
-    raise exception 'Required ticket-contribution authorization function or existing function is missing';
+     or to_regprocedure('public.has_project_access(uuid,uuid)') is null then
+    raise exception 'Required ticket-contribution authorization functions are missing';
   end if;
 
   foreach v_table in array array[
