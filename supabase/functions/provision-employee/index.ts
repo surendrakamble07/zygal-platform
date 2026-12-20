@@ -26,6 +26,32 @@ function normalizeAllowedPages(raw: unknown): string[] | null {
   return clean.length ? clean : null
 }
 
+function sanitizeDiagnosticText(value: unknown, privateValues: readonly unknown[]): string | null {
+  if (typeof value !== 'string') return null
+
+  let sanitized = value
+  for (const privateValue of privateValues) {
+    if (typeof privateValue === 'string' && privateValue.length > 0) {
+      const escapedValue = privateValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      sanitized = sanitized.replace(new RegExp(escapedValue, 'gi'), '[REDACTED]')
+    }
+  }
+
+  sanitized = sanitized
+    .replace(/Failing row contains \([^)]*\)/gi, 'Failing row contains ([REDACTED])')
+    .replace(/Key \(([^)]*)\)=\(([^)]*)\)/gi, 'Key ($1)=([REDACTED])')
+    .replace(/\b(phone|mobile(?:_number)?|full[_ ]?name|email|user[_ ]?id)\b\s*[:=]\s*[^,\n;)]*/gi, '$1=[REDACTED]')
+    .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED_TOKEN]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
+    .replace(/(^|[^\w])\+?\d(?:[\s().-]*\d){7,14}(?!\w)/g, '$1[REDACTED_PHONE]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[REDACTED_ID]')
+    .replace(/\b(?:service[_ -]?role[_ -]?key|access[_ -]?token|refresh[_ -]?token|api[_ -]?key|secret|password)\b\s*[:=]\s*[^\s,;]+/gi, '[REDACTED_SECRET]')
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[REDACTED_TOKEN]')
+
+  return sanitized.length > 300 ? `${sanitized.slice(0, 297)}...` : sanitized
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS')
     return new Response('ok', { headers: corsHeaders })
@@ -141,7 +167,18 @@ Deno.serve(async (req) => {
       patch.allowed_pages = []
     }
     const { error } = await admin.from('profiles').update(patch).eq('id', body.user_id)
-    if (error) return json({ error: 'Could not update the employee.' }, 400)
+    if (error) {
+      const code = /^[A-Z0-9_-]{1,20}$/i.test(error.code) ? error.code.toUpperCase() : 'UNKNOWN'
+      const privateValues = [body.full_name, body.email, body.phone, body.user_id]
+      console.error('provision-employee database operation failed', {
+        operation: 'profiles.update',
+        code,
+        message: sanitizeDiagnosticText(error.message, privateValues),
+        details: sanitizeDiagnosticText(error.details, privateValues),
+        hint: sanitizeDiagnosticText(error.hint, privateValues),
+      })
+      return json({ error: 'Could not update the employee.' }, 400)
+    }
     return json({ ok: true })
   }
 
