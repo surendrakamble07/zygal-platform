@@ -53,6 +53,12 @@ function nextDay(dateValue: string): string {
   return toDateInputValue(date);
 }
 
+function previousDay(dateValue: string): string {
+  const date = new Date(`${dateValue}T00:00:00`);
+  date.setDate(date.getDate() - 1);
+  return toDateInputValue(date);
+}
+
 function formatRangeLabel(start: string, day: string): string {
   if (day) {
     return new Date(`${day}T00:00:00`).toLocaleDateString("en-IN", {
@@ -136,6 +142,7 @@ export default function HomePage() {
   const dailyRange = selectedDay
     ? kolkataDateRange(selectedRange.start, selectedRange.end)
     : todayRange;
+  const liveAndCompletedJobsUrl = `/jobs?dateFrom=${selectedRange.start}&dateTo=${previousDay(selectedRange.end)}&finalStatus=Completed%2CLive`;
   const stats = useDashboardStats(selectedRange, dailyRange);
   const projectDashboard = useProjectDashboard();
   const attendance = useQuery({
@@ -307,7 +314,7 @@ export default function HomePage() {
         <div className="kpi-row premium-kpi-row" aria-label="Sites and jobs overview metrics">
           <KpiCard label="Active sites" value={stats.data?.activeSites} icon="building" tone="blue" to="/sites?status=Active" isLoading={statsLoading} isUnavailable={statsUnavailable} />
           <KpiCard label="Total Job" value={stats.data?.totalJobsThisMonth} icon="clipboard-list" tone="neutral" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
-          <KpiCard label="Total Live" value={stats.data?.completedThisMonth} icon="chart" tone="ok" to="/jobs" isLoading={statsLoading} isUnavailable={statsUnavailable} />
+          <KpiCard label="Live + Completed" value={stats.data?.completedThisMonth} icon="chart" tone="ok" to={liveAndCompletedJobsUrl} isLoading={statsLoading} isUnavailable={statsUnavailable} />
           <KpiCard label="Handover pending" value={stats.data?.pendingHandover} icon="clipboard-list" tone="warn" to="/jobs?handover=Pending" isLoading={statsLoading} isUnavailable={statsUnavailable} />
           <KpiCard label="Material Status" value={stats.data?.pendingMaterial} icon="smartphone" tone="bad" to="/reports?tab=hardware&pending=1" isLoading={statsLoading} isUnavailable={statsUnavailable} />
         </div>

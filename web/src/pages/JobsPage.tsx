@@ -26,6 +26,7 @@ import { useToast } from '../components/ToastProvider'
 
 const PAGE_SIZE = 25
 const COLUMN_STORAGE_KEY = 'zygal-jobs-visible-columns'
+const LIVE_AND_COMPLETED_FILTER = 'Completed,Live'
 
 interface JobTableRow {
   id: string
@@ -302,7 +303,8 @@ export default function JobsPage() {
       if (callType) q = q.eq('call_type', callType)
       if (projectId) q = q.eq('site.project_id', projectId)
       if (handover) q = q.eq('handover_status', handover)
-      if (finalStatus) q = q.eq('final_status', finalStatus)
+      if (finalStatus === LIVE_AND_COMPLETED_FILTER) q = q.in('final_status', ['Completed', 'Live'])
+      else if (finalStatus) q = q.eq('final_status', finalStatus)
       if (dateFrom) q = q.gte('job_date', dateFrom)
       if (dateTo) q = q.lte('job_date', dateTo)
       if (isAdmin && dummyFilter !== 'all') q = q.eq('is_dummy', dummyFilter === 'test')
@@ -458,6 +460,7 @@ export default function JobsPage() {
           </select>
           <select value={finalStatus} onChange={(e) => { setFinalStatus(e.target.value); setPage(0) }}>
             <option value="">Any final status</option>
+            <option value={LIVE_AND_COMPLETED_FILTER}>Live + Completed</option>
             {finalStatuses.data?.map((f) => (
               <option key={f.name} value={f.name}>{f.name}</option>
             ))}
