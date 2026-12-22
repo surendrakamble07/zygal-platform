@@ -868,6 +868,12 @@ a.link:hover {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.profile-menu-break-notice {
+  margin: 8px 10px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
 .profile-status-dot {
   width: 8px;
   height: 8px;

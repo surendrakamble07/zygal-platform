@@ -184,7 +184,15 @@ export default function ReportsPage() {
         ['Job #', 'Date', 'Branch', 'Item', 'Problem', 'Quantity', 'Status'],
         materialRows.map((row) => [row.job_no, row.job_date, row.branch_code, row.item, row.problem, row.quantity, row.status]))
       appendReportSheet(XLSX, workbook, 'Employee Productivity', title, subtitle,
-        ['Full Name', 'Role', 'Account Status', 'Jobs Created', 'Jobs Completed / Live', 'Active Time', 'Login Days'],
+        [
+          'Full Name',
+          'Role',
+          'Account Status',
+          'Jobs Created (created_at)',
+          'Jobs Completed / Live (latest status changed_at)',
+          'Active Time (session started_at)',
+          'Login Days (session started_at, Asia/Kolkata)',
+        ],
         employeeRows.map((row) => [
           row.full_name,
           row.role.replace(/_/g, ' '),
@@ -434,6 +442,26 @@ function HardwareReportTab() {
 
   const report = useMaterialReport({ dateFrom, dateTo, projectId, stateName }, pendingOnly)
   const rows = report.data ?? []
+  const issueCount = report.isError || report.isLoading || report.isFetching ? null : rows.length
+  const totalQuantity = report.isError || report.isLoading || report.isFetching
+    ? null
+    : rows.reduce((total, row) => total + row.quantity, 0)
+  const uniqueJobCount = report.isError || report.isLoading || report.isFetching
+    ? null
+    : new Set(rows.map((row) => row.job_id)).size
+
+  function exportCsv() {
+    const exportRows = rows.map((row) => ({
+      'Job #': row.job_no,
+      Date: row.job_date,
+      Branch: row.branch_code,
+      Item: row.item,
+      Problem: row.problem,
+      Quantity: row.quantity,
+      Status: row.status,
+    }))
+    downloadCsv(`zygal-hardware-${new Date().toISOString().slice(0, 10)}.csv`, exportRows)
+  }
 
   return (
     <>
@@ -455,13 +483,17 @@ function HardwareReportTab() {
       </div>
 
       <div className="head-row">
-        <span className="muted small">{rows.length} issue{rows.length === 1 ? '' : 's'}</span>
+        <span className="muted small">
+          {issueCount === null
+            ? '...'
+            : `${issueCount} issue${issueCount === 1 ? '' : 's'} · ${totalQuantity} material quantity · ${uniqueJobCount} unique job${uniqueJobCount === 1 ? '' : 's'}`}
+        </span>
         <Button
           type="button"
           variant="secondary"
           icon={<Icon name="download" size={17} />}
-          disabled={rows.length === 0}
-          onClick={() => downloadCsv(`zygal-hardware-${new Date().toISOString().slice(0, 10)}.csv`, rows)}
+          disabled={report.isLoading || report.isFetching || report.isError || rows.length === 0}
+          onClick={exportCsv}
         >
           Export to CSV
         </Button>
@@ -475,9 +507,9 @@ function HardwareReportTab() {
           </thead>
           <tbody>
             {report.isLoading && <TableSkeleton columns={7} />}
-            {!report.isLoading && rows.length === 0 && <TableEmptyState columns={7} message="No matching material issues." />}
-            {rows.map((r, i) => (
-              <tr key={i}>
+            {!report.isLoading && !report.isError && rows.length === 0 && <TableEmptyState columns={7} message="No matching material issues." />}
+            {!report.isError && rows.map((r) => (
+              <tr key={r.id}>
                 <td>#{r.job_no}</td><td>{r.job_date}</td><td>{r.branch_code}</td>
                 <td>{r.item}</td><td>{r.problem}</td><td className="numeric">{r.quantity}</td><td><StatusBadge status={r.status} /></td>
               </tr>
@@ -494,7 +526,7 @@ function EmployeeProductivityTab() {
   const [dateFrom, setDateFrom] = useState(currentMonth.from)
   const [dateTo, setDateTo] = useState(currentMonth.to)
   const report = useEmployeeProductivity(dateFrom, dateTo)
-  const rows = report.data ?? []
+  const rows = report.isError ? [] : report.data ?? []
   const ticketProductivity = useEmployeeTicketProductivity(rows.map((row) => row.profile_id))
   const ticketsByProfile = new Map((ticketProductivity.data ?? []).map((row) => [row.profile_id, row]))
 
@@ -503,15 +535,15 @@ function EmployeeProductivityTab() {
       'Full Name': row.full_name,
       Role: row.role.replace(/_/g, ' '),
       'Account Status': row.is_active ? 'Active' : 'Inactive',
-      'Jobs Created': row.jobs_created,
-      'Jobs Completed / Live': row.completed_jobs,
+      'Jobs Created (created_at)': row.jobs_created,
+      'Jobs Completed / Live (latest status changed_at)': row.completed_jobs,
       'Tickets In Progress': ticketsByProfile.get(row.profile_id)?.in_progress ?? 0,
       'Tickets Pending Review': ticketsByProfile.get(row.profile_id)?.pending_review ?? 0,
       'Tickets Reopened': ticketsByProfile.get(row.profile_id)?.reopened ?? 0,
       'Completed Tickets': ticketsByProfile.get(row.profile_id)?.completed_tickets ?? 0,
       'Contribution-weighted Completions': ticketsByProfile.get(row.profile_id)?.contribution_weighted_completions ?? 0,
-      'Active Time': row.active_time,
-      'Login Days': row.login_days,
+      'Active Time (session started_at)': row.active_time,
+      'Login Days (session started_at, Asia/Kolkata)': row.login_days,
     }))
     downloadCsv(`zygal-employee-productivity-${new Date().toISOString().slice(0, 10)}.csv`, exportRows)
   }
@@ -522,12 +554,17 @@ function EmployeeProductivityTab() {
         <label className="date-field">From<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
         <label className="date-field">To<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
       </div>
+      <p className="muted small">
+        Date range: Jobs Created uses creation time; Completed / Live uses the latest final-status change; login metrics use session start time (Asia/Kolkata).
+      </p>
 
       <div className="head-row">
-        <span className="muted small">{rows.length} employee{rows.length === 1 ? '' : 's'}</span>
+        <span className="muted small">
+          {report.isError ? 'Unavailable' : report.isLoading ? '...' : `${rows.length} employee${rows.length === 1 ? '' : 's'}`}
+        </span>
         <button
           className="secondary"
-          disabled={rows.length === 0 || ticketProductivity.isLoading || ticketProductivity.isError}
+          disabled={report.isLoading || report.isError || rows.length === 0 || ticketProductivity.isLoading || ticketProductivity.isError}
           onClick={exportCsv}
         >
           Export to CSV
@@ -554,8 +591,8 @@ function EmployeeProductivityTab() {
           </thead>
           <tbody>
             {report.isLoading && <TableSkeleton columns={12} />}
-            {!report.isLoading && rows.length === 0 && <TableEmptyState columns={12} message="No employees found." />}
-            {rows.map((row) => (
+            {!report.isLoading && !report.isError && rows.length === 0 && <TableEmptyState columns={12} message="No employees found." />}
+            {!report.isError && rows.map((row) => (
               <tr key={row.profile_id}>
                 <td><span className="person-cell"><Avatar name={row.full_name} />{row.full_name}</span></td>
                 <td>{row.role.replace(/_/g, ' ')}</td>

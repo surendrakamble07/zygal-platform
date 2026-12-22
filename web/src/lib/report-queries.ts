@@ -1,4 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
+import {
+  calculateEmployeeProductivity,
+  employeeProductivityDateBoundary,
+  fetchAllPages,
+  type EmployeeProductivityMetric,
+} from './employee-productivity'
 import { jobsSelect, type JoinedJob } from './job-queries'
 import { supabase } from './supabase'
 
@@ -230,6 +236,8 @@ export async function fetchJobReportForExport(filters: ReportFilters): Promise<{
 }
 
 export interface MaterialReportRow {
+  id: string
+  job_id: string
   job_no: number
   job_date: string
   branch_code: string
@@ -237,6 +245,22 @@ export interface MaterialReportRow {
   problem: string
   quantity: number
   status: string
+}
+
+interface MaterialReportDataRow {
+  id: string
+  job_id: string
+  item: string
+  problem: string
+  quantity: number
+  status: string
+  job: {
+    job_no: number
+    job_date: string
+    site: {
+      branch_code: string
+    }
+  }
 }
 
 // "All hardware issues for X" — material issues joined back to their job and site.
@@ -254,30 +278,50 @@ export async function fetchMaterialReport(
   let q = supabase
     .from('material_issues')
     .select(
-      `item, problem, quantity, status,
-       job:jobs!inner ( job_no, job_date, is_dummy,
+      `id, job_id, item, problem, quantity, status,
+       job:jobs!inner ( job_no, job_date, is_dummy, deleted_at,
          site:sites!inner ( branch_code, state, project_id, is_dummy ) )`,
     )
 
   if (pendingOnly) q = q.eq('status', 'Pending')
-  q = q.eq('job.is_dummy', false).eq('job.site.is_dummy', false)
+  q = q.is('job.deleted_at', null).eq('job.is_dummy', false).eq('job.site.is_dummy', false)
   if (filters.dateFrom) q = q.gte('job.job_date', filters.dateFrom)
   if (filters.dateTo) q = q.lte('job.job_date', filters.dateTo)
   if (filters.stateName) q = q.eq('job.site.state', filters.stateName)
   if (filters.projectId) q = q.eq('job.site.project_id', filters.projectId)
 
-  const { data, error } = await q.order('status', { ascending: false }).limit(1000)
-  if (error) throw error
+  const pageSize = 1000
+  const rows: MaterialReportRow[] = []
+  let offset = 0
 
-  return (data ?? []).map((r: any) => ({
-    job_no: r.job.job_no,
-    job_date: r.job.job_date,
-    branch_code: r.job.site.branch_code,
-    item: r.item,
-    problem: r.problem,
-    quantity: r.quantity,
-    status: r.status,
-  })) as MaterialReportRow[]
+  while (true) {
+    const { data, error } = await q
+      .order('status', { ascending: false })
+      .order('job_id', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1)
+    if (error) throw error
+
+    const page = data ?? []
+    for (const r of page as unknown as MaterialReportDataRow[]) {
+      rows.push({
+        id: r.id,
+        job_id: r.job_id,
+        job_no: r.job.job_no,
+        job_date: r.job.job_date,
+        branch_code: r.job.site.branch_code,
+        item: r.item,
+        problem: r.problem,
+        quantity: r.quantity,
+        status: r.status,
+      })
+    }
+
+    if (page.length < pageSize) break
+    offset += pageSize
+  }
+
+  return rows
 }
 
 export interface EngineerStat {
@@ -326,26 +370,7 @@ export async function fetchEngineerStats(dateFrom: string, dateTo: string): Prom
   return [...map.values()].sort((a, b) => b.total_jobs - a.total_jobs)
 }
 
-export interface EmployeeProductivityRow {
-  profile_id: string
-  full_name: string
-  role: string
-  is_active: boolean
-  jobs_created: number
-  completed_jobs: number
-  active_time: string
-  login_days: number
-}
-
-function dateBoundary(value: string, addDay = false): string {
-  const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, month - 1, day + (addDay ? 1 : 0)).toISOString()
-}
-
-function formatActiveTime(milliseconds: number): string {
-  const totalMinutes = Math.floor(milliseconds / 60_000)
-  return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
-}
+export type EmployeeProductivityRow = EmployeeProductivityMetric
 
 export function useEmployeeProductivity(dateFrom: string, dateTo: string) {
   return useQuery({
@@ -402,103 +427,55 @@ export async function fetchEmployeeProductivity(
   dateTo: string,
   profileId?: string,
 ): Promise<EmployeeProductivityRow[]> {
-      let sessionsQuery = supabase
-        .from('user_sessions')
-        .select('user_id, started_at, ended_at')
-        .order('started_at', { ascending: false })
-        .limit(20000)
-      if (dateFrom) sessionsQuery = sessionsQuery.gte('started_at', dateBoundary(dateFrom))
-      if (dateTo) sessionsQuery = sessionsQuery.lt('started_at', dateBoundary(dateTo, true))
-      if (profileId) sessionsQuery = sessionsQuery.eq('user_id', profileId)
-
-      let jobsQuery = supabase
+  const [profiles, jobs, history, sessions] = await Promise.all([
+    fetchAllPages((from, to) => {
+      let query = supabase
+        .from('profiles')
+        .select('id, full_name, role, is_active')
+        .eq('is_dummy', false)
+      if (profileId) query = query.eq('id', profileId)
+      return query.order('full_name').order('id').range(from, to)
+    }),
+    fetchAllPages((from, to) => {
+      let query = supabase
         .from('jobs')
-        .select('call_taken_by, site:sites!inner ( is_dummy )')
+        .select('id, created_by, created_at, deleted_at, is_dummy, site:sites!inner ( is_dummy )')
         .is('deleted_at', null)
         .eq('is_dummy', false)
         .eq('site.is_dummy', false)
-        .limit(20000)
-      if (dateFrom) jobsQuery = jobsQuery.gte('job_date', dateFrom)
-      if (dateTo) jobsQuery = jobsQuery.lte('job_date', dateTo)
-      if (profileId) jobsQuery = jobsQuery.eq('call_taken_by', profileId)
+      if (dateFrom) query = query.gte('created_at', employeeProductivityDateBoundary(dateFrom))
+      if (dateTo) query = query.lt('created_at', employeeProductivityDateBoundary(dateTo, true))
+      if (profileId) query = query.eq('created_by', profileId)
+      return query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)
+    }),
+    fetchAllPages((from, to) => supabase
+      .from('job_status_history')
+      .select('id, job_id, field_name, new_value, changed_by, changed_at, job:jobs!inner ( deleted_at, is_dummy, site:sites!inner ( is_dummy ) )')
+      .eq('field_name', 'final_status')
+      .is('job.deleted_at', null)
+      .eq('job.is_dummy', false)
+      .eq('job.site.is_dummy', false)
+      .order('changed_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to)),
+    fetchAllPages((from, to) => {
+      let query = supabase
+        .from('user_sessions')
+        .select('id, user_id, started_at, ended_at')
+      if (dateFrom) query = query.gte('started_at', employeeProductivityDateBoundary(dateFrom))
+      if (dateTo) query = query.lt('started_at', employeeProductivityDateBoundary(dateTo, true))
+      if (profileId) query = query.eq('user_id', profileId)
+      return query.order('started_at', { ascending: false }).order('id', { ascending: false }).range(from, to)
+    }),
+  ])
 
-      let profilesQuery = supabase.from('profiles').select('id, full_name, role, is_active').order('full_name')
-      profilesQuery = profilesQuery.eq('is_dummy', false)
-      if (profileId) profilesQuery = profilesQuery.eq('id', profileId)
-
-      let historyQuery = supabase
-        .from('job_status_history')
-        .select('job_id, field_name, new_value, changed_by, changed_at, job:jobs!inner ( is_dummy, site:sites!inner ( is_dummy ) )')
-        .eq('field_name', 'final_status')
-        .eq('job.is_dummy', false)
-        .eq('job.site.is_dummy', false)
-        .order('changed_at', { ascending: false })
-        .limit(20000)
-      if (profileId) historyQuery = historyQuery.eq('changed_by', profileId)
-
-      const [profilesResult, jobsResult, historyResult, sessionsResult] = await Promise.all([
-        profilesQuery,
-        jobsQuery,
-        historyQuery,
-        sessionsQuery,
-      ])
-      if (profilesResult.error) throw profilesResult.error
-      if (jobsResult.error) throw jobsResult.error
-      if (historyResult.error) throw historyResult.error
-      if (sessionsResult.error) throw sessionsResult.error
-
-      const jobsByProfile = new Map<string, number>()
-      for (const job of jobsResult.data ?? []) {
-        jobsByProfile.set(job.call_taken_by, (jobsByProfile.get(job.call_taken_by) ?? 0) + 1)
-      }
-
-      const latestFinalStatusByJob = new Map<
-        string,
-        { new_value: string | null; changed_by: string | null; changed_at: string }
-      >()
-      for (const change of historyResult.data ?? []) {
-        if (!latestFinalStatusByJob.has(change.job_id)) {
-          latestFinalStatusByJob.set(change.job_id, change)
-        }
-      }
-      const completedByProfile = new Map<string, Set<string>>()
-      for (const [jobId, change] of latestFinalStatusByJob) {
-        if (
-          change.changed_by
-          && (change.new_value === 'Completed' || change.new_value === 'Live')
-          && (!dateFrom || change.changed_at >= dateBoundary(dateFrom))
-          && (!dateTo || change.changed_at < dateBoundary(dateTo, true))
-        ) {
-          const jobs = completedByProfile.get(change.changed_by) ?? new Set<string>()
-          jobs.add(jobId)
-          completedByProfile.set(change.changed_by, jobs)
-        }
-      }
-
-      const sessionsByProfile = new Map<string, { milliseconds: number; days: Set<string> }>()
-      const now = Date.now()
-      for (const session of sessionsResult.data ?? []) {
-        const summary = sessionsByProfile.get(session.user_id) ?? { milliseconds: 0, days: new Set<string>() }
-        const started = new Date(session.started_at).getTime()
-        const ended = session.ended_at ? new Date(session.ended_at).getTime() : now
-        summary.milliseconds += Math.max(0, ended - started)
-        summary.days.add(new Date(session.started_at).toISOString().slice(0, 10))
-        sessionsByProfile.set(session.user_id, summary)
-      }
-
-      return (profilesResult.data ?? [])
-        .map((profile): EmployeeProductivityRow => {
-          const sessions = sessionsByProfile.get(profile.id)
-          return {
-            profile_id: profile.id,
-            full_name: profile.full_name,
-            role: profile.role,
-            is_active: profile.is_active,
-            jobs_created: jobsByProfile.get(profile.id) ?? 0,
-            completed_jobs: completedByProfile.get(profile.id)?.size ?? 0,
-            active_time: formatActiveTime(sessions?.milliseconds ?? 0),
-            login_days: sessions?.days.size ?? 0,
-          }
-        })
-        .sort((a, b) => b.jobs_created - a.jobs_created || a.full_name.localeCompare(b.full_name))
+  return calculateEmployeeProductivity(
+    profiles,
+    jobs,
+    history,
+    sessions,
+    dateFrom,
+    dateTo,
+    profileId,
+  )
 }

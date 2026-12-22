@@ -21,6 +21,12 @@ interface SiteJob {
   engineer_name: string | null
 }
 
+interface SiteJobs {
+  rows: SiteJob[]
+  totalCount: number
+  pendingHandoverCount: number
+}
+
 function useSite(siteId: string | undefined) {
   return useQuery({
     queryKey: ['site', siteId],
@@ -41,24 +47,51 @@ function useSiteJobs(siteId: string | undefined) {
   return useQuery({
     queryKey: ['site-jobs', siteId],
     enabled: !!siteId,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('jobs')
-        .select('id, job_no, job_date, call_type, handover_status, final_status, engineer:engineers ( full_name )')
-        .eq('site_id', siteId)
-        .is('deleted_at', null)
-        .order('job_date', { ascending: false })
-        .limit(100)
-      if (error) throw error
-      return (data ?? []).map((r: any) => ({
+    queryFn: async (): Promise<SiteJobs> => {
+      const [jobsResult, totalCountResult, pendingHandoverResult] = await Promise.all([
+        supabase
+          .from('jobs')
+          .select('id, job_no, job_date, call_type, handover_status, final_status, engineer:engineers ( full_name )')
+          .eq('site_id', siteId)
+          .is('deleted_at', null)
+          .order('job_date', { ascending: false })
+          .limit(100),
+        supabase
+          .from('jobs')
+          .select('id', { count: 'exact', head: true })
+          .eq('site_id', siteId)
+          .is('deleted_at', null),
+        supabase
+          .from('jobs')
+          .select('id', { count: 'exact', head: true })
+          .eq('site_id', siteId)
+          .is('deleted_at', null)
+          .eq('handover_status', 'Pending'),
+      ])
+      if (jobsResult.error) throw jobsResult.error
+      if (totalCountResult.error) throw totalCountResult.error
+      if (pendingHandoverResult.error) throw pendingHandoverResult.error
+      if (totalCountResult.count === null) {
+        throw new Error('The exact site job count was not returned.')
+      }
+      if (pendingHandoverResult.count === null) {
+        throw new Error('The exact pending handover count was not returned.')
+      }
+
+      const rows = (jobsResult.data ?? []).map((r) => ({
         id: r.id,
         job_no: r.job_no,
         job_date: r.job_date,
         call_type: r.call_type,
         handover_status: r.handover_status,
         final_status: r.final_status,
-        engineer_name: r.engineer?.full_name ?? null,
+        engineer_name: r.engineer?.[0]?.full_name ?? null,
       })) as SiteJob[]
+      return {
+        rows,
+        totalCount: totalCountResult.count,
+        pendingHandoverCount: pendingHandoverResult.count,
+      }
     },
   })
 }
@@ -102,7 +135,7 @@ export default function SiteDetail() {
   const projectName = (projects.data ?? []).find((p) => p.id === s.project_id)?.name ?? '-'
   const typeName = (types.data ?? []).find((t) => t.id === s.project_type_id)?.name ?? '-'
 
-  const pendingHandover = (jobs.data ?? []).filter((j) => j.handover_status === 'Pending').length
+  const jobRows = jobs.data?.rows ?? []
 
   return (
     <>
@@ -128,16 +161,27 @@ export default function SiteDetail() {
           <div><span className="muted small">State</span><div>{s.state ?? '-'}</div></div>
           <div><span className="muted small">Status</span><div><StatusBadge status={s.status} /></div></div>
           <div><span className="muted small">Lat / Long</span><div>{s.latitude != null ? `${s.latitude}, ${s.longitude}` : '-'}</div></div>
-          <div><span className="muted small">Total jobs</span><div>{jobs.data?.length ?? '...'}</div></div>
+          <div><span className="muted small">Total jobs</span><div>{jobs.data?.totalCount ?? (jobs.isError ? 'Unavailable' : '...')}</div></div>
         </div>
-        {pendingHandover > 0 && (
-          <div className="banner warn">{pendingHandover} job{pendingHandover === 1 ? '' : 's'} at this site still have Handover Pending.</div>
+        {jobs.isError && (
+          <div className="banner error" role="alert">
+            {jobs.data
+              ? 'Could not refresh site job counts and history. Showing previously loaded results.'
+              : 'Could not load site job counts and history.'}
+            {' '}{jobs.error.message}
+            {' '}<button type="button" className="secondary" onClick={() => void jobs.refetch()} disabled={jobs.isFetching}>Retry</button>
+          </div>
+        )}
+        {jobs.data && jobs.data.pendingHandoverCount > 0 && (
+          <div className="banner warn">
+            {jobs.data.pendingHandoverCount} job{jobs.data.pendingHandoverCount === 1 ? '' : 's'} at this site still have Handover Pending.
+          </div>
         )}
       </section>
 
       <section className="card">
         <h3>Job history</h3>
-        <p className="muted small">Every job ever logged for this site, most recent first.</p>
+        <p className="muted small">Showing up to 100 jobs for this site, most recent first.</p>
         <div className="table-wrap">
           <table>
             <thead>
@@ -145,10 +189,10 @@ export default function SiteDetail() {
             </thead>
             <tbody>
               {jobs.isLoading && <TableSkeleton columns={6} />}
-              {!jobs.isLoading && (jobs.data ?? []).length === 0 && (
+              {!jobs.isLoading && !jobs.isError && jobRows.length === 0 && (
                 <TableEmptyState columns={6} message="No jobs have been logged for this site yet." />
               )}
-              {(jobs.data ?? []).map((j) => (
+              {jobRows.map((j) => (
                 <tr key={j.id}>
                   <td>
                     <Link

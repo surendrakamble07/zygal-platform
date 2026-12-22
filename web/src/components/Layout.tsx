@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth, type Role } from "../auth/auth-context";
@@ -9,6 +9,11 @@ import {
   type AvailabilityRecord,
   type AvailabilityValue,
 } from "../lib/availability";
+import {
+  BREAK_ACTIONS_DESKTOP_ONLY_MESSAGE,
+  getBreakActionAvailability,
+  subscribeToBreakActionDevice,
+} from "../lib/break-action-device";
 import Avatar from "./Avatar";
 import TicketNotifications from "./TicketNotifications";
 import { useToast } from "./ToastProvider";
@@ -77,6 +82,11 @@ export default function Layout() {
   const { profile, signOut } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const breakActionsAvailable = useSyncExternalStore(
+    subscribeToBreakActionDevice,
+    getBreakActionAvailability,
+    () => false,
+  );
   const engineersQuery = useQuery({
     queryKey: ["job-form-engineers"],
     staleTime: 10 * 60 * 1000,
@@ -151,6 +161,9 @@ export default function Layout() {
   const activeBreakId = activeBreak?.id;
   const startBreak = useMutation({
     mutationFn: async ({ breakType, remark }: { breakType: BreakType; remark: string }) => {
+      if (!getBreakActionAvailability()) {
+        throw new Error(BREAK_ACTIONS_DESKTOP_ONLY_MESSAGE);
+      }
       if (!profile?.id) throw new Error("Your profile is unavailable.");
       const { data: existingBreak, error: existingBreakError } = await supabase
         .from("break_events")
@@ -202,6 +215,9 @@ export default function Layout() {
   });
   const endBreak = useMutation({
     mutationFn: async (event: BreakEvent) => {
+      if (!getBreakActionAvailability()) {
+        throw new Error(BREAK_ACTIONS_DESKTOP_ONLY_MESSAGE);
+      }
       if (!profile?.id) throw new Error("Your profile is unavailable.");
       const { data, error } = await supabase
         .from("break_events")
@@ -543,7 +559,11 @@ export default function Layout() {
                     <span>Mark Busy</span>
                   </button>
                 )}
-                {activeBreak ? (
+                {!breakActionsAvailable ? (
+                  <p className="profile-menu-break-notice" role="note">
+                    {BREAK_ACTIONS_DESKTOP_ONLY_MESSAGE}
+                  </p>
+                ) : activeBreak ? (
                   <button type="button" role="menuitem" className="profile-menu-action" disabled={endBreak.isPending} onClick={() => {
                     setProfileMenuOpen(false);
                     endBreak.mutate(activeBreak);
@@ -606,7 +626,7 @@ export default function Layout() {
       {availabilityQuery.isError && (
         <div className="break-error" role="alert">Could not load your availability status.</div>
       )}
-      {breakToStart && (
+      {breakToStart && breakActionsAvailable && (
         <div
           className="modal-backdrop"
           onMouseDown={(event) => {
