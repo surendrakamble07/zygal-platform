@@ -139,6 +139,24 @@ export function useSupportUsers() {
   });
 }
 
+export function useSupportEmployees(enabled = true) {
+  return useQuery({
+    queryKey: ["lookup", "support_employees"],
+    staleTime: LOOKUP_STALE_MS,
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, is_active")
+        .eq("role", "support")
+        .eq("is_active", true)
+        .order("full_name");
+      if (error) throw error;
+      return (data ?? []) as SupportUser[];
+    },
+  });
+}
+
 export function useEmployees() {
   return useQuery({
     queryKey: ["lookup", "employees"],

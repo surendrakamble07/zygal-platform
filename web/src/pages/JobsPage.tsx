@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth/auth-context'
 import { useProjects } from '../lib/queries'
-import { jobsSelect, useCallTypes, useFinalStatuses, useHandoverStatuses, useVendorTypes, type JoinedJob } from '../lib/job-queries'
+import { jobsSelect, useCallTypes, useFinalStatuses, useHandoverStatuses, useSupportEmployees, useVendorTypes, type JoinedJob } from '../lib/job-queries'
 import Icon from '../components/Icon'
 import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
@@ -89,6 +89,7 @@ interface JobListContext {
   searchInput: string
   search: string
   projectId: string
+  callTakenBy?: string
   callType: string
   handover: string
   finalStatus: string
@@ -106,6 +107,7 @@ function isJobListContext(value: unknown): value is JobListContext {
     && typeof value.searchInput === 'string'
     && typeof value.search === 'string'
     && typeof value.projectId === 'string'
+    && (value.callTakenBy === undefined || typeof value.callTakenBy === 'string')
     && typeof value.callType === 'string'
     && typeof value.handover === 'string'
     && typeof value.finalStatus === 'string'
@@ -245,17 +247,21 @@ export default function JobsPage() {
   const toast = useToast()
   const restoredContext = readPageContext(location.state, 'jobs', isJobListContext)
   const isAdmin = profile?.role === 'admin'
+  const canFilterByEmployee = profile?.role === 'admin' || profile?.role === 'team_lead'
+  const isSupport = profile?.role === 'support'
   const queryClient = useQueryClient()
   const projects = useProjects()
   const callTypes = useCallTypes()
   const handoverStatuses = useHandoverStatuses()
   const finalStatuses = useFinalStatuses()
   const vendorTypes = useVendorTypes()
+  const supportEmployees = useSupportEmployees(canFilterByEmployee)
 
   const [page, setPage] = useState(() => restoredContext?.page ?? 0)
   const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? '')
   const [search, setSearch] = useState(() => restoredContext?.search ?? '')
   const [projectId, setProjectId] = useState(() => restoredContext?.projectId ?? searchParams.get('projectId') ?? '')
+  const [callTakenBy, setCallTakenBy] = useState(() => restoredContext?.callTakenBy ?? '')
   const [callType, setCallType] = useState(() => restoredContext?.callType ?? '')
   const [handover, setHandover] = useState(() => restoredContext?.handover ?? searchParams.get('handover') ?? '')
   const [finalStatus, setFinalStatus] = useState(() => restoredContext?.finalStatus ?? searchParams.get('finalStatus') ?? '')
@@ -268,6 +274,9 @@ export default function JobsPage() {
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [visibleColumns, setVisibleColumns] = useState<string[]>(initialVisibleColumns)
   const [columnPreferenceError, setColumnPreferenceError] = useState(false)
+  const selectedCallTakenBy = isSupport
+    ? callTakenBy === 'mine' ? profile?.id ?? '' : ''
+    : canFilterByEmployee ? callTakenBy : ''
 
   const toggleTestData = useMutation({
     mutationFn: async ({ id, is_dummy }: { id: string; is_dummy: boolean }) => {
@@ -292,7 +301,7 @@ export default function JobsPage() {
   }, [searchInput])
 
   const jobs = useQuery({
-    queryKey: ['jobs', { page, search, projectId, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter, isAdmin }],
+    queryKey: ['jobs', { page, search, projectId, callTakenBy: selectedCallTakenBy, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter, isAdmin }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
       let q = supabase
@@ -302,6 +311,7 @@ export default function JobsPage() {
 
       if (callType) q = q.eq('call_type', callType)
       if (projectId) q = q.eq('site.project_id', projectId)
+      if (selectedCallTakenBy) q = q.eq('call_taken_by', selectedCallTakenBy)
       if (handover) q = q.eq('handover_status', handover)
       if (finalStatus === LIVE_AND_COMPLETED_FILTER) q = q.in('final_status', ['Completed', 'Live'])
       else if (finalStatus) q = q.eq('final_status', finalStatus)
@@ -355,6 +365,7 @@ export default function JobsPage() {
       searchInput,
       search,
       projectId,
+      callTakenBy,
       callType,
       handover,
       finalStatus,
@@ -363,7 +374,7 @@ export default function JobsPage() {
       dateTo,
       dummyFilter,
     }),
-    [page, searchInput, search, projectId, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter],
+    [page, searchInput, search, projectId, callTakenBy, callType, handover, finalStatus, vendorType, dateFrom, dateTo, dummyFilter],
   )
   usePersistedPageContext(jobListContext)
 
@@ -443,6 +454,23 @@ export default function JobsPage() {
               <option key={project.id} value={project.id}>{project.name}</option>
             ))}
           </select>
+          {(isSupport || canFilterByEmployee) && (
+            <label className="date-field">
+              Call Taken By
+              <select
+                aria-label="Call Taken By"
+                value={callTakenBy}
+                onChange={(e) => { setCallTakenBy(e.target.value); setPage(0) }}
+              >
+                <option value="">All Jobs</option>
+                {isSupport
+                  ? <option value="mine">My Jobs</option>
+                  : (supportEmployees.data ?? []).map((employee) => (
+                    <option key={employee.id} value={employee.id}>{employee.full_name}</option>
+                  ))}
+              </select>
+            </label>
+          )}
           {isAdmin && (
             <TestDataFilter
               value={dummyFilter}
@@ -482,6 +510,9 @@ export default function JobsPage() {
           </label>
         </div>
 
+        {canFilterByEmployee && supportEmployees.isError && (
+          <div className="banner error">Could not load Support Employee filter options.</div>
+        )}
         {jobs.isError && <div className="banner error">Could not load jobs. Please refresh and try again.</div>}
 
         <div className="table-wrap">
