@@ -9,6 +9,7 @@ import Icon from '../components/Icon'
 import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
+import RemarkPreview from '../components/RemarkPreview'
 import StatusBadge from '../components/StatusBadge'
 import { TestDataBadge, TestDataFilter, TestDataToggle, type DummyFilter } from '../components/TestDataControls'
 import Pagination from '../components/Pagination'
@@ -138,14 +139,15 @@ const COLUMNS: JobColumn[] = [
   { id: 'cashCounterTam', label: 'Cash Counter TAM', render: (j) => j.cashCounterTam ?? '-' },
   { id: 'mainDoorTam', label: 'Main Door TAM', render: (j) => j.mainDoorTam ?? '-' },
   { id: 'nglMainDoor', label: 'NGL Main Door', render: (j) => j.nglMainDoor ?? '-' },
-  { id: 'takenBy', label: 'Call Taken By', render: (j) => j.takenBy ? <span className="person-cell"><Avatar name={j.takenBy} />{j.takenBy}</span> : '-' },
+  { id: 'takenBy', label: 'Call Taken By', defaultVisible: true, render: (j) => j.takenBy ? <span className="person-cell"><Avatar name={j.takenBy} />{j.takenBy}</span> : '-' },
   { id: 'engineerName', label: 'Engineer Name', defaultVisible: true, render: (j) => j.engineerName ? <span className="person-cell"><Avatar name={j.engineerName} />{j.engineerName}</span> : 'Not assigned' },
   { id: 'engineerNumber', label: 'Engineer Number', render: (j) => j.engineerNumber ?? '-' },
   { id: 'vendor', label: 'Vendor', defaultVisible: true, render: (j) => j.vendor || 'In-house' },
   {
     id: 'remark',
-    label: 'Site Remark',
-    render: (j) => j.remark ? <span title={j.remark}>{j.remark.length > 40 ? `${j.remark.slice(0, 40)}...` : j.remark}</span> : '-',
+    label: 'Remark',
+    defaultVisible: true,
+    render: (j) => <RemarkPreview remark={j.remark} />,
   },
   { id: 'handoverStatus', label: 'Handover Status', defaultVisible: true, render: (j) => <StatusBadge status={j.handoverStatus} /> },
   {

@@ -591,10 +591,10 @@ export default function HomePage() {
   const statsUnavailable = stats.isError && !stats.data;
   const allProjectsStatsLoading = allProjectsPortfolioStats.isPending && !allProjectsPortfolioStats.data;
   const totalJobsToday = stats.data?.jobsToday ?? 0;
-  const completedJobsToday = stats.data?.completedToday ?? 0;
+  const liveJobsToday = stats.data?.liveToday ?? 0;
   const completionRate = totalJobsToday
-    ? `${Math.round((completedJobsToday / totalJobsToday) * 100)}%`
-    : "No jobs";
+    ? `${Math.round((liveJobsToday / totalJobsToday) * 100)}%`
+    : "0%";
 
   return (
     <div className="dashboard-page">

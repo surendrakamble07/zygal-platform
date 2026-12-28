@@ -6,6 +6,7 @@ import { useProjects, useProjectTypes } from '../lib/queries'
 import type { Site } from '../lib/types'
 import Avatar from '../components/Avatar'
 import PageHeader from '../components/PageHeader'
+import RemarkPreview from '../components/RemarkPreview'
 import StatusBadge from '../components/StatusBadge'
 import { TableEmptyState, TableSkeleton } from '../components/TableStates'
 import { createDetailNavigationState, resolveDetailNavigationState } from '../lib/route-context'
@@ -19,6 +20,8 @@ interface SiteJob {
   handover_status: string
   final_status: string
   engineer_name: string | null
+  taken_by_name: string | null
+  remark: string | null
 }
 
 interface SiteJobs {
@@ -51,7 +54,7 @@ function useSiteJobs(siteId: string | undefined) {
       const [jobsResult, totalCountResult, pendingHandoverResult] = await Promise.all([
         supabase
           .from('jobs')
-          .select('id, job_no, job_date, call_type, handover_status, final_status, engineer:engineers ( full_name )')
+          .select('id, job_no, job_date, call_type, handover_status, final_status, remark, taken_by:profiles!jobs_call_taken_by_fkey ( full_name ), engineer:engineers ( full_name )')
           .eq('site_id', siteId)
           .is('deleted_at', null)
           .order('job_date', { ascending: false })
@@ -86,6 +89,8 @@ function useSiteJobs(siteId: string | undefined) {
         handover_status: r.handover_status,
         final_status: r.final_status,
         engineer_name: r.engineer?.[0]?.full_name ?? null,
+        taken_by_name: r.taken_by?.[0]?.full_name ?? null,
+        remark: r.remark,
       })) as SiteJob[]
       return {
         rows,
@@ -185,12 +190,12 @@ export default function SiteDetail() {
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Job #</th><th>Date</th><th>Call type</th><th>Engineer</th><th>Handover</th><th>Final status</th></tr>
+              <tr><th>Job #</th><th>Date</th><th>Call type</th><th>Engineer</th><th>Handover</th><th>Final status</th><th>Call Taken By</th><th>Remark</th></tr>
             </thead>
             <tbody>
-              {jobs.isLoading && <TableSkeleton columns={6} />}
+              {jobs.isLoading && <TableSkeleton columns={8} />}
               {!jobs.isLoading && !jobs.isError && jobRows.length === 0 && (
-                <TableEmptyState columns={6} message="No jobs have been logged for this site yet." />
+                <TableEmptyState columns={8} message="No jobs have been logged for this site yet." />
               )}
               {jobRows.map((j) => (
                 <tr key={j.id}>
@@ -209,6 +214,10 @@ export default function SiteDetail() {
                     : 'Not assigned'}</td>
                   <td><StatusBadge status={j.handover_status} /></td>
                   <td><StatusBadge status={j.final_status} /></td>
+                  <td>{j.taken_by_name
+                    ? <span className="person-cell"><Avatar name={j.taken_by_name} />{j.taken_by_name}</span>
+                    : '—'}</td>
+                  <td><RemarkPreview remark={j.remark} /></td>
                 </tr>
               ))}
             </tbody>

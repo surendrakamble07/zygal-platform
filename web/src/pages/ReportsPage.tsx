@@ -40,6 +40,7 @@ const EMPTY_FILTERS: ReportFilters = {
 }
 
 type Tab = 'jobs' | 'hardware' | 'productivity'
+type ReportDateRange = Pick<ReportFilters, 'dateFrom' | 'dateTo'>
 
 function currentMonthRange() {
   const today = new Date()
@@ -133,9 +134,20 @@ export default function ReportsPage() {
     ...EMPTY_FILTERS,
     projectId: searchParams.get('projectId') ?? '',
   }))
+  const [hardwareDateRange, setHardwareDateRange] = useState<ReportDateRange>(() => ({
+    dateFrom: searchParams.get('dateFrom') ?? '',
+    dateTo: searchParams.get('dateTo') ?? '',
+  }))
+  const [productivityDateRange, setProductivityDateRange] = useState<ReportDateRange>(() => {
+    const currentMonth = currentMonthRange()
+    return { dateFrom: currentMonth.from, dateTo: currentMonth.to }
+  })
   const [exporting, setExporting] = useState(false)
   const [exportNote, setExportNote] = useState('')
   const canExport = profile?.role === 'admin' || profile?.role === 'team_lead'
+  const exportDateRange = tab === 'jobs'
+    ? jobFilters
+    : tab === 'hardware' ? hardwareDateRange : productivityDateRange
 
   async function exportFullReport() {
     if (!profile) {
@@ -145,45 +157,49 @@ export default function ReportsPage() {
     setExporting(true)
     setExportNote('')
     try {
+      const hasDateFilter = Boolean(exportDateRange.dateFrom || exportDateRange.dateTo)
+      const exportFilters = { ...jobFilters, ...exportDateRange }
       const [projectRows, jobExport, materialRows, employeeRows] = await Promise.all([
-        fetchProjectDashboard(),
-        fetchJobReportForExport(jobFilters),
+        hasDateFilter ? Promise.resolve(null) : fetchProjectDashboard(),
+        fetchJobReportForExport(exportFilters, hasDateFilter),
         fetchMaterialReport({
-          dateFrom: jobFilters.dateFrom,
-          dateTo: jobFilters.dateTo,
+          dateFrom: exportDateRange.dateFrom,
+          dateTo: exportDateRange.dateTo,
           projectId: jobFilters.projectId,
           stateName: jobFilters.stateName,
         }, false),
-        fetchEmployeeProductivity(jobFilters.dateFrom, jobFilters.dateTo),
+        fetchEmployeeProductivity(exportDateRange.dateFrom, exportDateRange.dateTo),
       ])
       const XLSX = await import('xlsx')
       const exportedAt = formatExportDate(new Date())
       const title = 'ZYGAL Team Operations — Full Report'
       const subtitle = `Exported by ${profile.full_name} on ${exportedAt}`
       const workbook = XLSX.utils.book_new()
-      const summary = summarizeProjects(projectRows)
-      const summaryHeaders = ['Project', 'Total Sites', 'Live', 'Pending', 'Handover Pending', 'Material Pending']
-      appendReportSheet(XLSX, workbook, 'Summary', title, subtitle, summaryHeaders, summary.map((project) => [
-        project.project_name,
-        project.total_sites,
-        project.live_sites,
-        project.pending_sites,
-        project.handover_pending_sites,
-        project.material_pending_sites,
-      ]))
+      if (projectRows) {
+        const summary = summarizeProjects(projectRows)
+        const summaryHeaders = ['Project', 'Total Sites', 'Live', 'Pending', 'Handover Pending', 'Material Pending']
+        appendReportSheet(XLSX, workbook, 'Summary', title, subtitle, summaryHeaders, summary.map((project) => [
+          project.project_name,
+          project.total_sites,
+          project.live_sites,
+          project.pending_sites,
+          project.handover_pending_sites,
+          project.material_pending_sites,
+        ]))
+      }
       appendReportSheet(
         XLSX,
         workbook,
-        'Jobs',
+        'Job Data',
         title,
         subtitle,
         JOB_REPORT_EXPORT_HEADERS,
         jobExport.rows.map((row) => JOB_REPORT_EXPORT_HEADERS.map((header) => row[header])),
       )
-      appendReportSheet(XLSX, workbook, 'Material Issues', title, subtitle,
+      appendReportSheet(XLSX, workbook, 'Hardware', title, subtitle,
         ['Job #', 'Date', 'Branch', 'Item', 'Problem', 'Quantity', 'Status'],
         materialRows.map((row) => [row.job_no, row.job_date, row.branch_code, row.item, row.problem, row.quantity, row.status]))
-      appendReportSheet(XLSX, workbook, 'Employee Productivity', title, subtitle,
+      appendReportSheet(XLSX, workbook, 'Productivity', title, subtitle,
         [
           'Full Name',
           'Role',
@@ -205,7 +221,7 @@ export default function ReportsPage() {
       XLSX.writeFile(workbook, `zygal-full-report-${localDateStamp(new Date())}.xlsx`)
       toast.success('Full report downloaded.')
       if (jobExport.truncated) {
-        setExportNote('The Jobs sheet is limited to the first 5,000 matching rows. Narrow the Job data filters for a complete export.')
+        setExportNote('The Job Data sheet is limited to the first 5,000 matching rows. Narrow the Job data filters for a complete export.')
       }
     } catch (error) {
       const details = error instanceof Error ? error.message : String(error)
@@ -279,10 +295,14 @@ export default function ReportsPage() {
         {tab === 'jobs' && <JobReportTab filters={jobFilters} onFiltersChange={setJobFilters} />}
       </div>
       <div id="report-panel-hardware" role="tabpanel" aria-labelledby="report-tab-hardware" tabIndex={0} hidden={tab !== 'hardware'}>
-        {tab === 'hardware' && <HardwareReportTab />}
+        {tab === 'hardware' && (
+          <HardwareReportTab dateRange={hardwareDateRange} onDateRangeChange={setHardwareDateRange} />
+        )}
       </div>
       <div id="report-panel-productivity" role="tabpanel" aria-labelledby="report-tab-productivity" tabIndex={0} hidden={tab !== 'productivity'}>
-        {tab === 'productivity' && <EmployeeProductivityTab />}
+        {tab === 'productivity' && (
+          <EmployeeProductivityTab dateRange={productivityDateRange} onDateRangeChange={setProductivityDateRange} />
+        )}
       </div>
     </section>
   )
@@ -430,17 +450,21 @@ function JobReportTab({ filters, onFiltersChange }: JobReportTabProps) {
   )
 }
 
-function HardwareReportTab() {
+function HardwareReportTab({
+  dateRange,
+  onDateRangeChange,
+}: {
+  dateRange: ReportDateRange
+  onDateRangeChange: (range: ReportDateRange) => void
+}) {
   const [searchParams] = useSearchParams()
   const projects = useProjects()
   const states = useStates()
-  const [dateFrom, setDateFrom] = useState(() => searchParams.get('dateFrom') ?? '')
-  const [dateTo, setDateTo] = useState(() => searchParams.get('dateTo') ?? '')
   const [projectId, setProjectId] = useState('')
   const [stateName, setStateName] = useState('')
   const [pendingOnly, setPendingOnly] = useState(() => searchParams.get('pending') !== '0')
 
-  const report = useMaterialReport({ dateFrom, dateTo, projectId, stateName }, pendingOnly)
+  const report = useMaterialReport({ ...dateRange, projectId, stateName }, pendingOnly)
   const rows = report.data ?? []
   const issueCount = report.isError || report.isLoading || report.isFetching ? null : rows.length
   const totalQuantity = report.isError || report.isLoading || report.isFetching
@@ -466,8 +490,12 @@ function HardwareReportTab() {
   return (
     <>
       <div className="filters">
-        <label className="date-field">From<input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></label>
-        <label className="date-field">To<input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></label>
+        <label className="date-field">From<input type="date" value={dateRange.dateFrom} onChange={(e) => {
+          onDateRangeChange({ ...dateRange, dateFrom: e.target.value })
+        }} /></label>
+        <label className="date-field">To<input type="date" value={dateRange.dateTo} onChange={(e) => {
+          onDateRangeChange({ ...dateRange, dateTo: e.target.value })
+        }} /></label>
         <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
           <option value="">All projects</option>
           {(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -521,11 +549,14 @@ function HardwareReportTab() {
   )
 }
 
-function EmployeeProductivityTab() {
-  const currentMonth = currentMonthRange()
-  const [dateFrom, setDateFrom] = useState(currentMonth.from)
-  const [dateTo, setDateTo] = useState(currentMonth.to)
-  const report = useEmployeeProductivity(dateFrom, dateTo)
+function EmployeeProductivityTab({
+  dateRange,
+  onDateRangeChange,
+}: {
+  dateRange: ReportDateRange
+  onDateRangeChange: (range: ReportDateRange) => void
+}) {
+  const report = useEmployeeProductivity(dateRange.dateFrom, dateRange.dateTo)
   const rows = report.isError ? [] : report.data ?? []
   const ticketProductivity = useEmployeeTicketProductivity(rows.map((row) => row.profile_id))
   const ticketsByProfile = new Map((ticketProductivity.data ?? []).map((row) => [row.profile_id, row]))
@@ -551,8 +582,12 @@ function EmployeeProductivityTab() {
   return (
     <>
       <div className="filters">
-        <label className="date-field">From<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-        <label className="date-field">To<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+        <label className="date-field">From<input type="date" value={dateRange.dateFrom} onChange={(event) => {
+          onDateRangeChange({ ...dateRange, dateFrom: event.target.value })
+        }} /></label>
+        <label className="date-field">To<input type="date" value={dateRange.dateTo} onChange={(event) => {
+          onDateRangeChange({ ...dateRange, dateTo: event.target.value })
+        }} /></label>
       </div>
       <p className="muted small">
         Date range: Jobs Created uses creation time; Completed / Live uses the latest final-status change; login metrics use session start time (Asia/Kolkata).

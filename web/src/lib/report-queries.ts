@@ -137,8 +137,11 @@ export function useJobReport(filters: ReportFilters, page: number, pageSize: num
   })
 }
 
-// Every matching row, for the CSV download. Capped so a huge export can't freeze the page.
-export async function fetchJobReportForExport(filters: ReportFilters): Promise<{ rows: JobMasterCsvRow[]; truncated: boolean }> {
+// CSV exports are capped by default; full report exports can request every matching job.
+export async function fetchJobReportForExport(
+  filters: ReportFilters,
+  includeAllMatchingRows = false,
+): Promise<{ rows: JobMasterCsvRow[]; truncated: boolean }> {
   let q = supabase
     .from('jobs')
     .select(jobsSelect({
@@ -160,14 +163,21 @@ export async function fetchJobReportForExport(filters: ReportFilters): Promise<{
   if (filters.vendor === 'In-house') q = q.is('engineer.vendor', null)
   else if (filters.vendor) q = q.ilike('engineer.vendor', filters.vendor)
 
-  const { data, error } = await q
+  const orderedQuery = q
     .order('job_date', { ascending: false })
     .order('job_no', { ascending: false })
-    .limit(CSV_ROW_LIMIT + 1)
-  if (error) throw error
-
-  const truncated = (data ?? []).length > CSV_ROW_LIMIT
-  const jobs = ((data ?? []).slice(0, CSV_ROW_LIMIT) as unknown as JoinedJob[])
+  let data: unknown[]
+  let truncated = false
+  if (includeAllMatchingRows) {
+    data = await fetchAllPages((from, to) => orderedQuery.range(from, to))
+  } else {
+    const result = await orderedQuery.limit(CSV_ROW_LIMIT + 1)
+    if (result.error) throw result.error
+    const matchingRows = result.data ?? []
+    truncated = matchingRows.length > CSV_ROW_LIMIT
+    data = matchingRows.slice(0, CSV_ROW_LIMIT)
+  }
+  const jobs = data as unknown as JoinedJob[]
   const siteIds = [...new Set(jobs.map((job) => job.site?.id).filter((id): id is string => !!id))]
   const jobIds = jobs.map((job) => job.id)
 
