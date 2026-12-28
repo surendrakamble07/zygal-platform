@@ -455,21 +455,18 @@ export default function JobsPage() {
             ))}
           </select>
           {(isSupport || canFilterByEmployee) && (
-            <label className="date-field">
-              Call Taken By
-              <select
-                aria-label="Call Taken By"
-                value={callTakenBy}
-                onChange={(e) => { setCallTakenBy(e.target.value); setPage(0) }}
-              >
-                <option value="">All Jobs</option>
-                {isSupport
-                  ? <option value="mine">My Jobs</option>
-                  : (supportEmployees.data ?? []).map((employee) => (
-                    <option key={employee.id} value={employee.id}>{employee.full_name}</option>
-                  ))}
-              </select>
-            </label>
+            <select
+              aria-label="Call Taken By"
+              value={callTakenBy}
+              onChange={(e) => { setCallTakenBy(e.target.value); setPage(0) }}
+            >
+              <option value="">Call Taken By</option>
+              {isSupport
+                ? <option value="mine">My Jobs</option>
+                : (supportEmployees.data ?? []).map((employee) => (
+                  <option key={employee.id} value={employee.id}>{employee.full_name}</option>
+                ))}
+            </select>
           )}
           {isAdmin && (
             <TestDataFilter
