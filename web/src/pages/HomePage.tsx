@@ -10,10 +10,12 @@ import {
   useDashboardStats,
   useProjectDashboard,
 } from "../lib/dashboard-queries";
+import { useProjects } from "../lib/queries";
 import Icon, { type IconName } from "../components/Icon";
 import Avatar from "../components/Avatar";
 import { TableEmptyState, TableSkeleton } from "../components/TableStates";
 import { supabase } from "../lib/supabase";
+import { createPageContext } from "../lib/route-context";
 
 const STATUS_COLORS: Record<string, string> = {
   Completed: "var(--zy-blue)",
@@ -82,6 +84,7 @@ function KpiCard({
   onClick,
   isLoading,
   isUnavailable,
+  state,
 }: {
   label: string;
   value: number | string | undefined;
@@ -91,6 +94,7 @@ function KpiCard({
   onClick?: () => void;
   isLoading: boolean;
   isUnavailable: boolean;
+  state?: unknown;
 }) {
   const valueContent = isLoading ? (
     <span className="skeleton-bar kpi-skeleton" role="status" aria-label={`Loading ${label}`} />
@@ -109,7 +113,7 @@ function KpiCard({
     </>
   );
   const className = `kpi premium-kpi${to || onClick ? " kpi-clickable" : ""}`;
-  if (to) return <Link to={to} className={className} aria-busy={isLoading}>{content}</Link>;
+  if (to) return <Link to={to} state={state} className={className} aria-busy={isLoading}>{content}</Link>;
   if (onClick) return <button type="button" className={`${className} kpi-button`} onClick={onClick} aria-busy={isLoading}>{content}</button>;
   return <div className={className} aria-busy={isLoading}>{content}</div>;
 }
@@ -120,10 +124,123 @@ function getProfileName(
   return Array.isArray(profile) ? profile[0]?.full_name : profile?.full_name;
 }
 
+interface PortfolioJob {
+  id: string;
+  call_taken_by: string | null;
+  final_status: string;
+  handover_status: string;
+  material_issues: { problem: string; status: string }[] | null;
+}
+
+type PortfolioRelation<T> = T | T[] | null;
+
+interface PortfolioSiteRow {
+  id: string;
+  project_id: string;
+}
+
+interface PortfolioProjectJobRow {
+  id: string;
+  site_id: string;
+  final_status: string;
+  handover_status: string;
+  site: PortfolioRelation<{ project_id: string }>;
+}
+
+interface PortfolioProjectMaterialRow {
+  id: string;
+  job: PortfolioRelation<{
+    site: PortfolioRelation<{ project_id: string }>;
+  }>;
+}
+
+interface PortfolioProjectMetrics {
+  totalSites: number;
+  liveJobs: number;
+  pendingJobs: number;
+  handoverPendingJobs: number;
+  materialPending: number;
+  progress: number;
+}
+
+interface PortfolioSupportEmployee {
+  id: string;
+  full_name: string;
+}
+
+function resolvePortfolioRelation<T>(relation: PortfolioRelation<T>): T | undefined {
+  return Array.isArray(relation) ? relation[0] : relation ?? undefined;
+}
+
+async function fetchPortfolioPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{
+    data: T[] | null;
+    error: { message: string } | null;
+  }>,
+): Promise<T[]> {
+  const pageSize = 500;
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await fetchPage(offset, offset + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
+function summarizePortfolioJobs(jobs: PortfolioJob[]) {
+  const jobIds = new Set<string>();
+  const liveJobIds = new Set<string>();
+  const faultyJobIds = new Set<string>();
+  const handoverPendingJobIds = new Set<string>();
+
+  for (const job of jobs) {
+    jobIds.add(job.id);
+    if (job.final_status === "Live") liveJobIds.add(job.id);
+    if (job.handover_status === "Pending") handoverPendingJobIds.add(job.id);
+    if (job.material_issues?.some((issue) => issue.problem === "Faulty" && issue.status === "Pending")) {
+      faultyJobIds.add(job.id);
+    }
+  }
+
+  return {
+    totalJobs: jobIds.size,
+    liveJobs: liveJobIds.size,
+    faultyJobs: faultyJobIds.size,
+    handoverPendingJobs: handoverPendingJobIds.size,
+  };
+}
+
+function formatPortfolioRatio(numerator: number, denominator: number): string {
+  if (!denominator) return "0%";
+  return `${Number(((numerator / denominator) * 100).toFixed(1))}%`;
+}
+
+function PortfolioRatioCards({
+  summary,
+  isLoading,
+  isUnavailable,
+}: {
+  summary: ReturnType<typeof summarizePortfolioJobs>;
+  isLoading: boolean;
+  isUnavailable: boolean;
+}) {
+  return (
+    <div className="kpi-row">
+      <KpiCard label="Live Ratio" value={formatPortfolioRatio(summary.liveJobs, summary.totalJobs)} icon="chart" tone="blue" isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Faulty Material Ratio" value={formatPortfolioRatio(summary.faultyJobs, summary.totalJobs)} icon="smartphone" tone="purple" isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Handover Pending Ratio" value={formatPortfolioRatio(summary.handoverPendingJobs, summary.totalJobs)} icon="clipboard-list" tone="warn" isLoading={isLoading} isUnavailable={isUnavailable} />
+    </div>
+  );
+}
+
 export default function HomePage() {
   const { profile } = useAuth();
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonthStart().slice(0, 7));
   const [selectedDay, setSelectedDay] = useState("");
+  const [selectedPortfolioProjectId, setSelectedPortfolioProjectId] = useState("");
+  const [selectedPortfolioEmployeeId, setSelectedPortfolioEmployeeId] = useState("");
   const today = kolkataTodayDate();
   const todayRange = kolkataTodayRange();
   const currentMonth = currentMonthStart().slice(0, 7);
@@ -145,6 +262,240 @@ export default function HomePage() {
   const liveAndCompletedJobsUrl = `/jobs?dateFrom=${selectedRange.start}&dateTo=${previousDay(selectedRange.end)}&finalStatus=Completed%2CLive`;
   const stats = useDashboardStats(selectedRange, dailyRange);
   const projectDashboard = useProjectDashboard();
+  const projectLookup = useProjects();
+  const activeProjects = (projectLookup.data ?? []).filter((project) => project.is_active);
+  const portfolioProjectIds = [...new Set((projectDashboard.data ?? []).map((project) => project.project_id))];
+  const allProjectsPortfolioStats = useQuery({
+    queryKey: [
+      "portfolio-all-project-reporting-stats",
+      selectedRange.start,
+      selectedRange.end,
+      portfolioProjectIds.join(","),
+    ],
+    enabled: !selectedPortfolioProjectId && projectDashboard.data !== undefined,
+    queryFn: async (): Promise<Record<string, PortfolioProjectMetrics>> => {
+      if (!portfolioProjectIds.length) return {};
+
+      const [siteRows, jobRows, materialRows] = await Promise.all([
+        fetchPortfolioPages<PortfolioSiteRow>((from, to) => supabase
+          .from("sites")
+          .select("id, project_id")
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("status", "Active")
+          .in("project_id", portfolioProjectIds)
+          .order("project_id")
+          .order("id")
+          .range(from, to)),
+        fetchPortfolioPages<PortfolioProjectJobRow>((from, to) => supabase
+          .from("jobs")
+          .select("id, site_id, final_status, handover_status, site:sites!inner ( project_id, is_dummy )")
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("site.is_dummy", false)
+          .in("site.project_id", portfolioProjectIds)
+          .gte("job_date", selectedRange.start)
+          .lt("job_date", selectedRange.end)
+          .order("id")
+          .range(from, to)),
+        fetchPortfolioPages<PortfolioProjectMaterialRow>((from, to) => supabase
+          .from("material_issues")
+          .select("id, job:jobs!inner ( is_dummy, deleted_at, job_date, site:sites!inner ( project_id, is_dummy ) )")
+          .eq("status", "Pending")
+          .eq("job.is_dummy", false)
+          .is("job.deleted_at", null)
+          .eq("job.site.is_dummy", false)
+          .in("job.site.project_id", portfolioProjectIds)
+          .gte("job.job_date", selectedRange.start)
+          .lt("job.job_date", selectedRange.end)
+          .order("id")
+          .range(from, to)),
+      ]);
+
+      const aggregates = new Map<string, {
+        siteIds: Set<string>;
+        jobIds: Set<string>;
+        liveJobIds: Set<string>;
+        pendingJobIds: Set<string>;
+        handoverPendingJobIds: Set<string>;
+        materialIssueIds: Set<string>;
+      }>();
+      for (const projectId of portfolioProjectIds) {
+        aggregates.set(projectId, {
+          siteIds: new Set(),
+          jobIds: new Set(),
+          liveJobIds: new Set(),
+          pendingJobIds: new Set(),
+          handoverPendingJobIds: new Set(),
+          materialIssueIds: new Set(),
+        });
+      }
+
+      for (const site of siteRows) {
+        aggregates.get(site.project_id)?.siteIds.add(site.id);
+      }
+      for (const job of jobRows) {
+        const projectId = resolvePortfolioRelation(job.site)?.project_id;
+        const aggregate = projectId ? aggregates.get(projectId) : undefined;
+        if (!aggregate) continue;
+        aggregate.jobIds.add(job.id);
+        if (job.final_status === "Live") aggregate.liveJobIds.add(job.id);
+        if (job.final_status === "Pending") aggregate.pendingJobIds.add(job.id);
+        if (job.handover_status === "Pending") aggregate.handoverPendingJobIds.add(job.id);
+      }
+      for (const material of materialRows) {
+        const job = resolvePortfolioRelation(material.job);
+        const projectId = job ? resolvePortfolioRelation(job.site)?.project_id : undefined;
+        if (projectId) aggregates.get(projectId)?.materialIssueIds.add(material.id);
+      }
+
+      const result: Record<string, PortfolioProjectMetrics> = {};
+      for (const [projectId, aggregate] of aggregates) {
+        const totalJobs = aggregate.jobIds.size;
+        const liveJobs = aggregate.liveJobIds.size;
+        result[projectId] = {
+          totalSites: aggregate.siteIds.size,
+          liveJobs,
+          pendingJobs: aggregate.pendingJobIds.size,
+          handoverPendingJobs: aggregate.handoverPendingJobIds.size,
+          materialPending: aggregate.materialIssueIds.size,
+          progress: totalJobs ? Math.round((liveJobs / totalJobs) * 100) : 0,
+        };
+      }
+      return result;
+    },
+  });
+  const projectSupportEmployees = useQuery({
+    queryKey: ["portfolio-project-support-employees", selectedPortfolioProjectId],
+    enabled: Boolean(selectedPortfolioProjectId),
+    queryFn: async (): Promise<PortfolioSupportEmployee[]> => {
+      if (!selectedPortfolioProjectId) return [];
+      const { data: assignmentRows, error: assignmentError } = await supabase
+        .from("profile_projects")
+        .select("profile_id")
+        .eq("project_id", selectedPortfolioProjectId);
+      if (assignmentError) throw assignmentError;
+
+      const profileIds = [...new Set((assignmentRows ?? []).map((row) => row.profile_id as string))];
+      if (!profileIds.length) return [];
+
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", profileIds)
+        .eq("role", "support")
+        .eq("is_active", true)
+        .eq("is_dummy", false)
+        .order("full_name");
+      if (error) throw error;
+      return (data ?? []) as PortfolioSupportEmployee[];
+    },
+  });
+  const projectReportingStats = useQuery({
+    queryKey: [
+      "portfolio-project-reporting-stats",
+      selectedPortfolioProjectId,
+      selectedRange.start,
+      selectedRange.end,
+    ],
+    enabled: Boolean(selectedPortfolioProjectId),
+    queryFn: async () => {
+      if (!selectedPortfolioProjectId) {
+        return {
+          activeSites: 0,
+          liveCompletedJobs: 0,
+          totalJobs: 0,
+          materialPending: 0,
+          handoverPending: 0,
+        };
+      }
+      const projectJobsQuery = () => supabase
+        .from("jobs")
+        .select("id, site:sites!inner ( project_id, is_dummy )", { count: "exact", head: true })
+        .is("deleted_at", null)
+        .eq("is_dummy", false)
+        .eq("site.is_dummy", false)
+        .eq("site.project_id", selectedPortfolioProjectId);
+      const [activeSites, liveCompletedJobs, totalJobs, handoverPending, materialPending] = await Promise.all([
+        supabase
+          .from("sites")
+          .select("id", { count: "exact", head: true })
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("status", "Active")
+          .eq("project_id", selectedPortfolioProjectId),
+        projectJobsQuery()
+          .gte("job_date", selectedRange.start)
+          .lt("job_date", selectedRange.end)
+          .in("final_status", ["Completed", "Live"]),
+        projectJobsQuery()
+          .gte("job_date", selectedRange.start)
+          .lt("job_date", selectedRange.end),
+        projectJobsQuery()
+          .eq("handover_status", "Pending")
+          .gte("job_date", selectedRange.start.slice(0, 10))
+          .lt("job_date", selectedRange.end.slice(0, 10)),
+        supabase
+          .from("material_issues")
+          .select("id, job:jobs!inner ( is_dummy, deleted_at, job_date, site:sites!inner ( project_id, is_dummy ) )", { count: "exact", head: true })
+          .eq("status", "Pending")
+          .eq("job.is_dummy", false)
+          .is("job.deleted_at", null)
+          .eq("job.site.is_dummy", false)
+          .eq("job.site.project_id", selectedPortfolioProjectId)
+          .gte("job.job_date", selectedRange.start.slice(0, 10))
+          .lt("job.job_date", selectedRange.end.slice(0, 10)),
+      ]);
+      const failedResult = [
+        activeSites,
+        liveCompletedJobs,
+        totalJobs,
+        handoverPending,
+        materialPending,
+      ].find((result) => result.error);
+      if (failedResult?.error) throw failedResult.error;
+      return {
+        activeSites: activeSites.count ?? 0,
+        liveCompletedJobs: liveCompletedJobs.count ?? 0,
+        totalJobs: totalJobs.count ?? 0,
+        materialPending: materialPending.count ?? 0,
+        handoverPending: handoverPending.count ?? 0,
+      };
+    },
+  });
+  const projectJobs = useQuery({
+    queryKey: [
+      "portfolio-project-employee-jobs",
+      selectedPortfolioProjectId,
+      selectedPortfolioEmployeeId,
+      selectedRange.start,
+      selectedRange.end,
+    ],
+    enabled: Boolean(selectedPortfolioProjectId && selectedPortfolioEmployeeId),
+    queryFn: async (): Promise<PortfolioJob[]> => {
+      if (!selectedPortfolioProjectId || !selectedPortfolioEmployeeId) return [];
+      const pageSize = 500;
+      const jobs: PortfolioJob[] = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("jobs")
+          .select("id, call_taken_by, final_status, handover_status, site:sites!inner ( project_id, is_dummy ), material_issues ( problem, status )")
+          .is("deleted_at", null)
+          .eq("is_dummy", false)
+          .eq("site.is_dummy", false)
+          .eq("site.project_id", selectedPortfolioProjectId)
+          .eq("call_taken_by", selectedPortfolioEmployeeId)
+          .gte("job_date", selectedRange.start)
+          .lt("job_date", selectedRange.end)
+          .order("id")
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        const page = (data ?? []) as PortfolioJob[];
+        jobs.push(...page);
+        if (page.length < pageSize) return jobs;
+      }
+    },
+  });
   const attendance = useQuery({
     queryKey: ["dashboard-attendance", dailyDate],
     enabled: Boolean(profile && profile.role !== "support"),
@@ -232,8 +583,13 @@ export default function HomePage() {
     b.total_sites - a.total_sites ||
     a.project_name.localeCompare(b.project_name),
   );
+  const selectedPortfolioEmployee = projectSupportEmployees.data?.find(
+    (employee) => employee.id === selectedPortfolioEmployeeId,
+  );
+  const selectedEmployeeJobSummary = summarizePortfolioJobs(projectJobs.data ?? []);
   const statsLoading = stats.isPending && !stats.data;
   const statsUnavailable = stats.isError && !stats.data;
+  const allProjectsStatsLoading = allProjectsPortfolioStats.isPending && !allProjectsPortfolioStats.data;
   const totalJobsToday = stats.data?.jobsToday ?? 0;
   const completedJobsToday = stats.data?.completedToday ?? 0;
   const completionRate = totalJobsToday
@@ -433,34 +789,200 @@ export default function HomePage() {
       )}
 
       <section className="card projects-overview">
-        <div className="section-heading">
+        <div className="section-heading" style={{ flexWrap: "wrap" }}>
           <div><p className="dashboard-eyebrow">Portfolio</p><h2>Projects Overview</h2></div>
-          <span className="muted small">{projectDashboard.data ? `${projects.length} projects` : projectDashboard.isError ? "Unavailable" : "Loading projects…"}</span>
+          <select
+            aria-label="Portfolio project"
+            style={{ width: "min(100%, 260px)" }}
+            value={selectedPortfolioProjectId}
+            onChange={(event) => {
+              setSelectedPortfolioProjectId(event.target.value);
+              setSelectedPortfolioEmployeeId("");
+            }}
+            disabled={projectLookup.isLoading}
+          >
+            <option value="">All Projects</option>
+            {activeProjects.map((project) => (
+              <option key={project.id} value={project.id}>{project.name}</option>
+            ))}
+          </select>
         </div>
         {projectDashboard.isError && <div className="banner error" role="alert">
           {projectDashboard.data ? "Could not refresh project data. Showing the last loaded results." : "Could not load project data."}
           {" "}<button type="button" className="secondary" onClick={() => void projectDashboard.refetch()}>Retry</button>
         </div>}
-        {(projectDashboard.data || projectDashboard.isLoading) && (
+        {!selectedPortfolioProjectId && allProjectsPortfolioStats.isError && <div className="banner error" role="alert">
+          Could not load Reporting Period metrics for the portfolio.
+          {" "}<button type="button" className="secondary" onClick={() => void allProjectsPortfolioStats.refetch()}>Retry</button>
+        </div>}
+        {projectLookup.isError && <div className="banner error" role="alert">
+          Could not load active projects.
+          {" "}<button type="button" className="secondary" onClick={() => void projectLookup.refetch()}>Retry</button>
+        </div>}
+        {!selectedPortfolioProjectId && (projectDashboard.data || projectDashboard.isLoading) && (
           <div className="table-wrap projects-table-wrap">
             <table>
               <thead><tr><th>Project Name</th><th>Total Sites</th><th>Live</th><th>Pending</th><th>Handover Pending</th><th>Material Pending</th><th>Progress</th></tr></thead>
               <tbody>
-                {projectDashboard.isLoading && <TableSkeleton columns={7} rows={5} />}
-                {!projectDashboard.isLoading && projects.length === 0 && <TableEmptyState columns={7} message="No project data available." />}
-                {projects.map((project) => {
-                  const progress = project.total_sites ? Math.round((project.live_sites / project.total_sites) * 100) : 0;
+                {(projectDashboard.isLoading || allProjectsStatsLoading) && <TableSkeleton columns={7} rows={5} />}
+                {!projectDashboard.isLoading && !allProjectsStatsLoading && projects.length === 0 && <TableEmptyState columns={7} message="No project data available." />}
+                {!projectDashboard.isLoading && !allProjectsStatsLoading && projects.map((project) => {
+                  const metrics = allProjectsPortfolioStats.data?.[project.project_id];
+                  const progress = metrics?.progress ?? 0;
                   return (
                     <tr key={project.project_id}>
                       <td><strong>{project.project_name}</strong><span className="project-type-subtitle">{project.project_type_name}</span></td>
-                      <td>{project.total_sites}</td><td><span className="table-status live">{project.live_sites}</span></td>
-                      <td>{project.pending_sites}</td><td>{project.handover_pending_sites}</td><td>{project.material_pending_sites}</td>
-                      <td><div className="project-progress"><span><i style={{ width: `${progress}%` }} /></span><strong>{progress}%</strong></div></td>
+                      <td>{metrics?.totalSites ?? "—"}</td><td><span className="table-status live">{metrics?.liveJobs ?? "—"}</span></td>
+                      <td>{metrics?.pendingJobs ?? "—"}</td><td>{metrics?.handoverPendingJobs ?? "—"}</td><td>{metrics?.materialPending ?? "—"}</td>
+                      <td><div className="project-progress"><span><i style={{ width: `${progress}%` }} /></span><strong>{metrics ? `${progress}%` : "—"}</strong></div></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {selectedPortfolioProjectId && (
+          <div>
+            <div className="dashboard-kpi-group-heading">
+              <div>
+                <p className="dashboard-eyebrow">Project Overview</p>
+                <h3>{activeProjects.find((project) => project.id === selectedPortfolioProjectId)?.name ?? "Selected project"}</h3>
+              </div>
+            </div>
+            <section className="dashboard-filter card" aria-label="Project reporting period">
+              <div className="dashboard-filter-fields">
+                <label>Reporting month
+                  <input type="month" value={selectedMonth} max={currentMonth} onChange={(event) => {
+                    if (event.target.value && event.target.value <= currentMonth) {
+                      setSelectedMonth(event.target.value);
+                      setSelectedDay("");
+                    }
+                  }} />
+                </label>
+                <label>Specific day
+                  <input type="date" value={selectedDay} max={today} onChange={(event) => {
+                    if (event.target.value && event.target.value <= today) setSelectedDay(event.target.value);
+                  }} />
+                </label>
+                {selectedDay && <button type="button" className="secondary" onClick={() => setSelectedDay("")}>Clear day</button>}
+              </div>
+              <span className="reporting-period">Showing: <strong>{rangeLabel}</strong></span>
+            </section>
+            {projectReportingStats.isError && <div className="banner error" role="alert">
+              Could not load this project&apos;s reporting-period metrics.
+              {" "}<button type="button" className="secondary" onClick={() => void projectReportingStats.refetch()}>Retry</button>
+            </div>}
+            <div className="kpi-row premium-kpi-row" aria-label="Selected project Sites and Jobs Overview metrics">
+              <KpiCard
+                label="Total Active Sites"
+                value={projectReportingStats.data?.activeSites}
+                icon="building"
+                tone="blue"
+                to="/sites"
+                state={createPageContext("sites", {
+                  page: 0,
+                  searchInput: "",
+                  search: "",
+                  projectId: selectedPortfolioProjectId,
+                  stateName: "",
+                  status: "Active",
+                  dummyFilter: "real",
+                })}
+                isLoading={projectReportingStats.isPending && !projectReportingStats.data}
+                isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
+              />
+              <KpiCard
+                label="Live + Completed"
+                value={projectReportingStats.data?.liveCompletedJobs}
+                icon="chart"
+                tone="ok"
+                isLoading={projectReportingStats.isPending && !projectReportingStats.data}
+                isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
+              />
+              <KpiCard
+                label="Total Jobs"
+                value={projectReportingStats.data?.totalJobs}
+                icon="clipboard-list"
+                tone="neutral"
+                isLoading={projectReportingStats.isPending && !projectReportingStats.data}
+                isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
+              />
+              <KpiCard
+                label="Material Status"
+                value={projectReportingStats.data?.materialPending}
+                icon="smartphone"
+                tone="bad"
+                isLoading={projectReportingStats.isPending && !projectReportingStats.data}
+                isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
+              />
+              <KpiCard
+                label="Handover pending"
+                value={projectReportingStats.data?.handoverPending}
+                icon="clipboard-list"
+                tone="warn"
+                isLoading={projectReportingStats.isPending && !projectReportingStats.data}
+                isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
+              />
+            </div>
+
+            <div className="dashboard-kpi-group-heading">
+              <div><p className="dashboard-eyebrow">Project team</p><h3>Project Support Employees</h3></div>
+            </div>
+            {projectSupportEmployees.isError ? (
+              <div className="banner error" role="alert">
+                Could not load Support employees assigned to this project.
+                {" "}<button type="button" className="secondary" onClick={() => void projectSupportEmployees.refetch()}>Retry</button>
+              </div>
+            ) : projectSupportEmployees.isPending ? (
+              <div className="activity-skeleton"><span className="skeleton-bar" /></div>
+            ) : (projectSupportEmployees.data?.length ?? 0) === 0 ? (
+              <div className="empty-state compact">No active Support employees assigned to this project.</div>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {projectSupportEmployees.data?.map((employee) => {
+                  const selected = employee.id === selectedPortfolioEmployeeId;
+                  return (
+                    <button
+                      key={employee.id}
+                      type="button"
+                      className="secondary"
+                      aria-pressed={selected}
+                      onClick={() => setSelectedPortfolioEmployeeId(selected ? "" : employee.id)}
+                      style={{
+                        alignItems: "center",
+                        background: selected ? "var(--progress-bg)" : undefined,
+                        borderColor: selected ? "var(--zy-blue)" : undefined,
+                        color: selected ? "var(--zy-blue-dark)" : undefined,
+                        display: "inline-flex",
+                        gap: 8,
+                      }}
+                    >
+                      <Avatar name={employee.full_name} size={26} />
+                      {employee.full_name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedPortfolioEmployee && (
+              <>
+                <div className="dashboard-kpi-group-heading" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <div><p className="dashboard-eyebrow">Employee Performance</p><h3>{selectedPortfolioEmployee.full_name}</h3></div>
+                  <span className="reporting-period">Average Call Time: <strong>Not Available</strong></span>
+                </div>
+                <PortfolioRatioCards
+                  summary={selectedEmployeeJobSummary}
+                  isLoading={projectJobs.isPending && !projectJobs.data}
+                  isUnavailable={projectJobs.isError && !projectJobs.data}
+                />
+                {projectJobs.isError && <div className="banner error" role="alert">
+                  Could not load this employee&apos;s project performance.
+                  {" "}<button type="button" className="secondary" onClick={() => void projectJobs.refetch()}>Retry</button>
+                </div>}
+              </>
+            )}
           </div>
         )}
       </section>
