@@ -93,6 +93,7 @@ class JobFormValidationError extends Error {}
 
 const NEW_DEVICE = "__new_device__";
 const PENDING_FINAL_STATUSES = new Set(["Completed", "WIP", "Minor Issue"]);
+const SELECTABLE_FINAL_STATUSES = new Set([...PENDING_FINAL_STATUSES, "Pending"]);
 const SIM_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 const SIM_PHOTO_TYPES: Record<string, string> = {
   jpg: "image/jpeg",
@@ -243,11 +244,13 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
   const initialHandoverStatus = job?.handover_status ?? "Pending";
   const [handoverStatus, setHandoverStatus] = useState(initialHandoverStatus);
   const [finalStatus, setFinalStatus] = useState(
-    initialHandoverStatus === "Completed"
-      ? "Live"
-      : job?.final_status && PENDING_FINAL_STATUSES.has(job.final_status)
-        ? job.final_status
-        : "WIP",
+    job?.final_status === "Pending"
+      ? "Pending"
+      : initialHandoverStatus === "Completed"
+        ? "Live"
+        : job?.final_status && SELECTABLE_FINAL_STATUSES.has(job.final_status)
+          ? job.final_status
+          : "WIP",
   );
   const [hasMaterialIssue, setHasMaterialIssue] = useState(false);
   const [remark, setRemark] = useState(job?.remark ?? "");
@@ -1615,7 +1618,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                 {handoverStatus === "Completed" ? (
                   <div>
                     <span className="field-caption">Final status</span>
-                    <div>Live</div>
+                    <div>{finalStatus}</div>
                   </div>
                 ) : (
                   <label>
@@ -1633,7 +1636,7 @@ export default function JobForm({ job, onClose, onSaved }: Props) {
                       }}
                     >
                       {finalStatuses.data
-                        ?.filter((status) => PENDING_FINAL_STATUSES.has(status.name))
+                        ?.filter((status) => SELECTABLE_FINAL_STATUSES.has(status.name))
                         .map((status) => (
                           <option key={status.name} value={status.name}>
                             {status.name}

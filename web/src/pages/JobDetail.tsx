@@ -424,10 +424,10 @@ export default function JobDetail() {
           </label>
           <label>
             <span>
-              Final status <StatusBadge status={j.handover_status === "Completed" ? "Live" : j.final_status} />
+              Final status <StatusBadge status={j.handover_status === "Completed" && j.final_status !== "Pending" ? "Live" : j.final_status} />
             </span>
             {j.handover_status === "Completed" ? (
-              <span>Live</span>
+              <span>{j.final_status === "Pending" ? "Pending" : "Live"}</span>
             ) : (
               <select
                 value={j.final_status}
@@ -437,7 +437,7 @@ export default function JobDetail() {
                 }
               >
                 {finalStatuses.data
-                  ?.filter((f) => ["Completed", "WIP", "Minor Issue"].includes(f.name))
+                  ?.filter((f) => ["Completed", "WIP", "Minor Issue", "Pending"].includes(f.name))
                   .map((f) => (
                     <option key={f.name} value={f.name}>
                       {f.name}
