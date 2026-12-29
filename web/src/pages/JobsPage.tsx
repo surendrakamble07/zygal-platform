@@ -263,7 +263,7 @@ export default function JobsPage() {
   const [searchInput, setSearchInput] = useState(() => restoredContext?.searchInput ?? '')
   const [search, setSearch] = useState(() => restoredContext?.search ?? '')
   const [projectId, setProjectId] = useState(() => restoredContext?.projectId ?? searchParams.get('projectId') ?? '')
-  const [callTakenBy, setCallTakenBy] = useState(() => restoredContext?.callTakenBy ?? '')
+  const [callTakenBy, setCallTakenBy] = useState(() => restoredContext?.callTakenBy ?? searchParams.get('callTakenBy') ?? '')
   const [callType, setCallType] = useState(() => restoredContext?.callType ?? '')
   const [handover, setHandover] = useState(() => restoredContext?.handover ?? searchParams.get('handover') ?? '')
   const [finalStatus, setFinalStatus] = useState(() => restoredContext?.finalStatus ?? searchParams.get('finalStatus') ?? '')

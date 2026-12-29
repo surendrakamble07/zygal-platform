@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import type { WorkBook } from 'xlsx'
 import { useAuth } from '../auth/auth-context'
 import { useProjects, useStates } from '../lib/queries'
-import { useEmployees, useFinalStatuses, useVendorTypes } from '../lib/job-queries'
+import { useEmployees, useFinalStatuses, useSupportEmployees, useVendorTypes } from '../lib/job-queries'
 import { fetchProjectDashboard, type ProjectDashboardRow } from '../lib/dashboard-queries'
 import {
   fetchEmployeeProductivity,
@@ -167,6 +167,7 @@ export default function ReportsPage() {
           dateTo: exportDateRange.dateTo,
           projectId: jobFilters.projectId,
           stateName: jobFilters.stateName,
+          employeeId: '',
         }, false),
         fetchEmployeeProductivity(exportDateRange.dateFrom, exportDateRange.dateTo),
       ])
@@ -460,11 +461,13 @@ function HardwareReportTab({
   const [searchParams] = useSearchParams()
   const projects = useProjects()
   const states = useStates()
-  const [projectId, setProjectId] = useState('')
+  const supportEmployees = useSupportEmployees()
+  const [projectId, setProjectId] = useState(() => searchParams.get('projectId') ?? '')
+  const [employeeId, setEmployeeId] = useState(() => searchParams.get('employeeId') ?? '')
   const [stateName, setStateName] = useState('')
   const [pendingOnly, setPendingOnly] = useState(() => searchParams.get('pending') !== '0')
 
-  const report = useMaterialReport({ ...dateRange, projectId, stateName }, pendingOnly)
+  const report = useMaterialReport({ ...dateRange, projectId, employeeId, stateName }, pendingOnly)
   const rows = report.data ?? []
   const issueCount = report.isError || report.isLoading || report.isFetching ? null : rows.length
   const totalQuantity = report.isError || report.isLoading || report.isFetching
@@ -499,6 +502,12 @@ function HardwareReportTab({
         <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
           <option value="">All projects</option>
           {(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <select aria-label="Call Taken By" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+          <option value="">Call Taken By</option>
+          {(supportEmployees.data ?? []).map((employee) => (
+            <option key={employee.id} value={employee.id}>{employee.full_name}</option>
+          ))}
         </select>
         <select value={stateName} onChange={(e) => setStateName(e.target.value)}>
           <option value="">All states</option>

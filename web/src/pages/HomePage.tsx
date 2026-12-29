@@ -192,13 +192,19 @@ async function fetchPortfolioPages<T>(
 function summarizePortfolioJobs(jobs: PortfolioJob[]) {
   const jobIds = new Set<string>();
   const liveJobIds = new Set<string>();
+  const liveCompletedJobIds = new Set<string>();
   const faultyJobIds = new Set<string>();
   const handoverPendingJobIds = new Set<string>();
+  let materialPending = 0;
 
   for (const job of jobs) {
     jobIds.add(job.id);
     if (job.final_status === "Live") liveJobIds.add(job.id);
+    if (job.final_status === "Live" || job.final_status === "Completed") {
+      liveCompletedJobIds.add(job.id);
+    }
     if (job.handover_status === "Pending") handoverPendingJobIds.add(job.id);
+    materialPending += job.material_issues?.filter((issue) => issue.status === "Pending").length ?? 0;
     if (job.material_issues?.some((issue) => issue.problem === "Faulty" && issue.status === "Pending")) {
       faultyJobIds.add(job.id);
     }
@@ -207,14 +213,51 @@ function summarizePortfolioJobs(jobs: PortfolioJob[]) {
   return {
     totalJobs: jobIds.size,
     liveJobs: liveJobIds.size,
+    liveCompletedJobs: liveCompletedJobIds.size,
     faultyJobs: faultyJobIds.size,
     handoverPendingJobs: handoverPendingJobIds.size,
+    materialPending,
   };
 }
 
 function formatPortfolioRatio(numerator: number, denominator: number): string {
   if (!denominator) return "0%";
   return `${Number(((numerator / denominator) * 100).toFixed(1))}%`;
+}
+
+function createPortfolioJobNavigation(
+  projectId: string,
+  range: { start: string; end: string },
+  employeeId = "",
+  finalStatus = "",
+  handover = "",
+) {
+  const dateTo = previousDay(range.end);
+  const params = new URLSearchParams({
+    projectId,
+    dateFrom: range.start,
+    dateTo,
+  });
+  if (employeeId) params.set("callTakenBy", employeeId);
+  if (finalStatus) params.set("finalStatus", finalStatus);
+  if (handover) params.set("handover", handover);
+  return {
+    to: `/jobs?${params.toString()}`,
+    state: createPageContext("jobs", {
+      page: 0,
+      searchInput: "",
+      search: "",
+      projectId,
+      callTakenBy: employeeId,
+      callType: "",
+      handover,
+      finalStatus,
+      vendorType: "",
+      dateFrom: range.start,
+      dateTo,
+      dummyFilter: "real",
+    }),
+  };
 }
 
 function PortfolioRatioCards({
@@ -231,6 +274,42 @@ function PortfolioRatioCards({
       <KpiCard label="Live Ratio" value={formatPortfolioRatio(summary.liveJobs, summary.totalJobs)} icon="chart" tone="blue" isLoading={isLoading} isUnavailable={isUnavailable} />
       <KpiCard label="Faulty Material Ratio" value={formatPortfolioRatio(summary.faultyJobs, summary.totalJobs)} icon="smartphone" tone="purple" isLoading={isLoading} isUnavailable={isUnavailable} />
       <KpiCard label="Handover Pending Ratio" value={formatPortfolioRatio(summary.handoverPendingJobs, summary.totalJobs)} icon="clipboard-list" tone="warn" isLoading={isLoading} isUnavailable={isUnavailable} />
+    </div>
+  );
+}
+
+function PortfolioEmployeeMetricCards({
+  summary,
+  isLoading,
+  isUnavailable,
+  projectId,
+  employeeId,
+  range,
+}: {
+  summary: ReturnType<typeof summarizePortfolioJobs>;
+  isLoading: boolean;
+  isUnavailable: boolean;
+  projectId: string;
+  employeeId: string;
+  range: { start: string; end: string };
+}) {
+  const totalJobsNavigation = createPortfolioJobNavigation(projectId, range, employeeId);
+  const liveCompletedNavigation = createPortfolioJobNavigation(projectId, range, employeeId, "Completed,Live");
+  const handoverPendingNavigation = createPortfolioJobNavigation(projectId, range, employeeId, "", "Pending");
+  const materialParams = new URLSearchParams({
+    tab: "hardware",
+    pending: "1",
+    projectId,
+    employeeId,
+    dateFrom: range.start,
+    dateTo: previousDay(range.end),
+  });
+  return (
+    <div className="kpi-row premium-kpi-row" aria-label="Employee Portfolio metrics">
+      <KpiCard label="Total Jobs" value={summary.totalJobs} icon="clipboard-list" tone="neutral" to={totalJobsNavigation.to} state={totalJobsNavigation.state} isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Live + Completed" value={summary.liveCompletedJobs} icon="chart" tone="ok" to={liveCompletedNavigation.to} state={liveCompletedNavigation.state} isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Material Status" value={summary.materialPending} icon="smartphone" tone="bad" to={`/reports?${materialParams.toString()}`} isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Handover Pending" value={summary.handoverPendingJobs} icon="clipboard-list" tone="warn" to={handoverPendingNavigation.to} state={handoverPendingNavigation.state} isLoading={isLoading} isUnavailable={isUnavailable} />
     </div>
   );
 }
@@ -897,6 +976,8 @@ export default function HomePage() {
                 value={projectReportingStats.data?.liveCompletedJobs}
                 icon="chart"
                 tone="ok"
+                to={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange, "", "Completed,Live").to}
+                state={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange, "", "Completed,Live").state}
                 isLoading={projectReportingStats.isPending && !projectReportingStats.data}
                 isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
               />
@@ -905,6 +986,8 @@ export default function HomePage() {
                 value={projectReportingStats.data?.totalJobs}
                 icon="clipboard-list"
                 tone="neutral"
+                to={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange).to}
+                state={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange).state}
                 isLoading={projectReportingStats.isPending && !projectReportingStats.data}
                 isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
               />
@@ -913,6 +996,13 @@ export default function HomePage() {
                 value={projectReportingStats.data?.materialPending}
                 icon="smartphone"
                 tone="bad"
+                to={`/reports?${new URLSearchParams({
+                  tab: "hardware",
+                  pending: "1",
+                  projectId: selectedPortfolioProjectId,
+                  dateFrom: selectedRange.start,
+                  dateTo: previousDay(selectedRange.end),
+                }).toString()}`}
                 isLoading={projectReportingStats.isPending && !projectReportingStats.data}
                 isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
               />
@@ -921,6 +1011,8 @@ export default function HomePage() {
                 value={projectReportingStats.data?.handoverPending}
                 icon="clipboard-list"
                 tone="warn"
+                to={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange, "", "", "Pending").to}
+                state={createPortfolioJobNavigation(selectedPortfolioProjectId, selectedRange, "", "", "Pending").state}
                 isLoading={projectReportingStats.isPending && !projectReportingStats.data}
                 isUnavailable={projectReportingStats.isError && !projectReportingStats.data}
               />
@@ -972,6 +1064,14 @@ export default function HomePage() {
                   <div><p className="dashboard-eyebrow">Employee Performance</p><h3>{selectedPortfolioEmployee.full_name}</h3></div>
                   <span className="reporting-period">Average Call Time: <strong>Not Available</strong></span>
                 </div>
+                <PortfolioEmployeeMetricCards
+                  summary={selectedEmployeeJobSummary}
+                  isLoading={projectJobs.isPending && !projectJobs.data}
+                  isUnavailable={projectJobs.isError && !projectJobs.data}
+                  projectId={selectedPortfolioProjectId}
+                  employeeId={selectedPortfolioEmployeeId}
+                  range={selectedRange}
+                />
                 <PortfolioRatioCards
                   summary={selectedEmployeeJobSummary}
                   isLoading={projectJobs.isPending && !projectJobs.data}

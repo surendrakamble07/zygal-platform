@@ -274,7 +274,7 @@ interface MaterialReportDataRow {
 }
 
 // "All hardware issues for X" — material issues joined back to their job and site.
-export function useMaterialReport(filters: Pick<ReportFilters, 'dateFrom' | 'dateTo' | 'stateName' | 'projectId'>, pendingOnly: boolean) {
+export function useMaterialReport(filters: Pick<ReportFilters, 'dateFrom' | 'dateTo' | 'stateName' | 'projectId' | 'employeeId'>, pendingOnly: boolean) {
   return useQuery({
     queryKey: ['report-materials', filters, pendingOnly],
     queryFn: () => fetchMaterialReport(filters, pendingOnly),
@@ -282,14 +282,14 @@ export function useMaterialReport(filters: Pick<ReportFilters, 'dateFrom' | 'dat
 }
 
 export async function fetchMaterialReport(
-  filters: Pick<ReportFilters, 'dateFrom' | 'dateTo' | 'stateName' | 'projectId'>,
+  filters: Pick<ReportFilters, 'dateFrom' | 'dateTo' | 'stateName' | 'projectId' | 'employeeId'>,
   pendingOnly: boolean,
 ): Promise<MaterialReportRow[]> {
   let q = supabase
     .from('material_issues')
     .select(
       `id, job_id, item, problem, quantity, status,
-       job:jobs!inner ( job_no, job_date, is_dummy, deleted_at,
+       job:jobs!inner ( job_no, job_date, is_dummy, deleted_at, call_taken_by,
          site:sites!inner ( branch_code, state, project_id, is_dummy ) )`,
     )
 
@@ -299,6 +299,7 @@ export async function fetchMaterialReport(
   if (filters.dateTo) q = q.lte('job.job_date', filters.dateTo)
   if (filters.stateName) q = q.eq('job.site.state', filters.stateName)
   if (filters.projectId) q = q.eq('job.site.project_id', filters.projectId)
+  if (filters.employeeId) q = q.eq('job.call_taken_by', filters.employeeId)
 
   const pageSize = 1000
   const rows: MaterialReportRow[] = []
