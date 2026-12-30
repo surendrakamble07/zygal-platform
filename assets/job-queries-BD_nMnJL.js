@@ -1,4 +1,4 @@
-import{n as e,t}from"./supabase-ClNTTbFY.js";var n=6e5;function r(e={}){let t=e.includeEngineerInner?`engineer:engineers!inner`:`engineer:engineers`;return`id, job_no, is_dummy, job_date, call_type, handover_status, final_status, remark, site:sites!inner (
+import{n as e,t}from"./supabase-0QFp41RU.js";var n=6e5;function r(e={}){let t=e.includeEngineerInner?`engineer:engineers!inner`:`engineer:engineers`;return`id, job_no, is_dummy, job_date, call_type, handover_status, final_status, remark, site:sites!inner (
     id, project_id, branch_code, branch_name, state, latitude, longitude,
     project:projects!sites_project_id_fkey ( name ),
     project_type:project_types!sites_type_matches_project ( name )
