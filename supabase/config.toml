@@ -448,3 +448,13 @@ entrypoint = "./functions/send-break-start/index.ts"
 
 [functions.send-break-overdue]
 verify_jwt = false
+
+[functions.manage-push-subscription]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/manage-push-subscription/index.ts"
+
+[functions.send-hourly-push-reminder]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/send-hourly-push-reminder/index.ts"
