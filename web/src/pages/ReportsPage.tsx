@@ -208,6 +208,7 @@ export default function ReportsPage() {
           'Jobs Created (created_at)',
           'Jobs Completed / Live (latest status changed_at)',
           'Active Time (session started_at)',
+          'Average Call Time (completed Busy intervals)',
           'Login Days (session started_at, Asia/Kolkata)',
         ],
         employeeRows.map((row) => [
@@ -217,6 +218,7 @@ export default function ReportsPage() {
           row.jobs_created,
           row.completed_jobs,
           row.active_time,
+          row.average_call_time,
           row.login_days,
         ]))
       XLSX.writeFile(workbook, `zygal-full-report-${localDateStamp(new Date())}.xlsx`)
@@ -583,6 +585,7 @@ function EmployeeProductivityTab({
       'Completed Tickets': ticketsByProfile.get(row.profile_id)?.completed_tickets ?? 0,
       'Contribution-weighted Completions': ticketsByProfile.get(row.profile_id)?.contribution_weighted_completions ?? 0,
       'Active Time (session started_at)': row.active_time,
+      'Average Call Time (completed Busy intervals)': row.average_call_time,
       'Login Days (session started_at, Asia/Kolkata)': row.login_days,
     }))
     downloadCsv(`zygal-employee-productivity-${new Date().toISOString().slice(0, 10)}.csv`, exportRows)
@@ -630,12 +633,12 @@ function EmployeeProductivityTab({
               <th className="numeric">Tickets in progress</th><th className="numeric">Pending review</th>
               <th className="numeric">Reopened</th><th className="numeric">Completed tickets</th>
               <th className="numeric">Contribution-weighted completions</th>
-              <th className="numeric">Active time</th><th className="numeric">Login days</th>
+              <th className="numeric">Active time</th><th className="numeric">Average call time</th><th className="numeric">Login days</th>
             </tr>
           </thead>
           <tbody>
-            {report.isLoading && <TableSkeleton columns={12} />}
-            {!report.isLoading && !report.isError && rows.length === 0 && <TableEmptyState columns={12} message="No employees found." />}
+            {report.isLoading && <TableSkeleton columns={13} />}
+            {!report.isLoading && !report.isError && rows.length === 0 && <TableEmptyState columns={13} message="No employees found." />}
             {!report.isError && rows.map((row) => (
               <tr key={row.profile_id}>
                 <td><span className="person-cell"><Avatar name={row.full_name} />{row.full_name}</span></td>
@@ -649,6 +652,7 @@ function EmployeeProductivityTab({
                 <td className="numeric">{ticketProductivity.isLoading ? '...' : ticketsByProfile.get(row.profile_id)?.completed_tickets ?? 0}</td>
                 <td className="numeric">{ticketProductivity.isLoading ? '...' : ticketsByProfile.get(row.profile_id)?.contribution_weighted_completions ?? 0}</td>
                 <td className="numeric">{row.active_time}</td>
+                <td className="numeric">{row.average_call_time}</td>
                 <td className="numeric">{row.login_days}</td>
               </tr>
             ))}

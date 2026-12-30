@@ -39,6 +39,12 @@ export interface EmployeeProductivitySession {
   ended_at: string | null
 }
 
+export interface EmployeeProductivityAvailabilityInterval {
+  profile_id: string
+  started_at: string
+  ended_at: string | null
+}
+
 export interface EmployeeProductivityMetric {
   profile_id: string
   full_name: string
@@ -47,6 +53,7 @@ export interface EmployeeProductivityMetric {
   jobs_created: number
   completed_jobs: number
   active_time: string
+  average_call_time: string
   login_days: number
 }
 
@@ -93,6 +100,12 @@ function formatActiveTime(milliseconds: number): string {
   return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
 }
 
+function formatAverageCallTime(milliseconds: number, count: number): string {
+  if (count === 0) return "0m"
+  const averageMinutes = Math.max(0, Math.round(milliseconds / count / 60_000))
+  return `${averageMinutes}m`
+}
+
 function isLaterStatusChange(
   candidate: EmployeeProductivityStatusChange,
   current: EmployeeProductivityStatusChange,
@@ -121,6 +134,7 @@ export function calculateEmployeeProductivity(
   dateTo: string,
   profileId?: string,
   now = Date.now(),
+  availabilityIntervals: EmployeeProductivityAvailabilityInterval[] = [],
 ): EmployeeProductivityMetric[] {
   const startBoundary = dateFrom ? employeeProductivityDateBoundary(dateFrom) : null
   const endBoundary = dateTo ? employeeProductivityDateBoundary(dateTo, true) : null
@@ -187,6 +201,22 @@ export function calculateEmployeeProductivity(
     sessionsByProfile.set(session.user_id, summary)
   }
 
+  const callTimeByProfile = new Map<string, { milliseconds: number; count: number }>()
+  for (const interval of availabilityIntervals) {
+    if (
+      !interval.ended_at
+      || (profileId && interval.profile_id !== profileId)
+      || !isWithinDateRange(interval.started_at)
+    ) continue
+    const started = new Date(interval.started_at).getTime()
+    const ended = new Date(interval.ended_at).getTime()
+    const duration = Math.max(0, ended - started)
+    const summary = callTimeByProfile.get(interval.profile_id) ?? { milliseconds: 0, count: 0 }
+    summary.milliseconds += duration
+    summary.count += 1
+    callTimeByProfile.set(interval.profile_id, summary)
+  }
+
   return profiles
     .filter((profile) => !profileId || profile.id === profileId)
     .map((profile) => {
@@ -199,6 +229,10 @@ export function calculateEmployeeProductivity(
         jobs_created: jobsByProfile.get(profile.id) ?? 0,
         completed_jobs: completedByProfile.get(profile.id)?.size ?? 0,
         active_time: formatActiveTime(sessionSummary?.milliseconds ?? 0),
+        average_call_time: formatAverageCallTime(
+          callTimeByProfile.get(profile.id)?.milliseconds ?? 0,
+          callTimeByProfile.get(profile.id)?.count ?? 0,
+        ),
         login_days: sessionSummary?.days.size ?? 0,
       }
     })

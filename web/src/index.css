@@ -907,6 +907,37 @@ a.link:hover {
   font-size: 0.72rem;
   font-weight: 500;
 }
+.push-reminder-control {
+  display: block;
+}
+.availability-interval-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.availability-interval-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.availability-interval-option input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+.availability-interval-option span {
+  display: grid;
+  gap: 3px;
+}
+.availability-interval-option small {
+  color: var(--muted);
+  line-height: 1.35;
+}
 .profile-action-icon {
   width: 30px;
   height: 30px;

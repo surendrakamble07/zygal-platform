@@ -7,7 +7,6 @@ import Icon, { type IconName } from "./Icon";
 import { supabase } from "../lib/supabase";
 import {
   type AvailabilityRecord,
-  type AvailabilityValue,
 } from "../lib/availability";
 import {
   BREAK_ACTIONS_DESKTOP_ONLY_MESSAGE,
@@ -16,6 +15,7 @@ import {
 } from "../lib/break-action-device";
 import Avatar from "./Avatar";
 import TicketNotifications from "./TicketNotifications";
+import PushReminderControl from "./PushReminderControl";
 import { useToast } from "./ToastProvider";
 import SiteAutocomplete, {
   type SiteAutocompleteOption,
@@ -42,6 +42,21 @@ interface BreakEvent {
 
 const ACTIVE_BREAK_QUERY = "active-break";
 const AVAILABILITY_QUERY = "availability-status";
+const OPEN_AVAILABILITY_INTERVALS_QUERY = "open-availability-intervals";
+
+interface AvailabilityTaskInterval {
+  id: string;
+  task_kind: "general" | "site" | "job" | "ticket";
+  task_id: string | null;
+  project_id: string | null;
+  site_id: string | null;
+  job_id: string | null;
+  ticket_id: string | null;
+  engineer_id: string | null;
+  remark: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
 
 interface NavItem {
   to: string;
@@ -121,6 +136,8 @@ export default function Layout() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [feedbackError, setFeedbackError] = useState("");
+  const [closeAvailabilityModalOpen, setCloseAvailabilityModalOpen] = useState(false);
+  const [selectedAvailabilityIntervalIds, setSelectedAvailabilityIntervalIds] = useState<string[]>([]);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const activeBreakQuery = useQuery({
     queryKey: [ACTIVE_BREAK_QUERY, profile?.id],
@@ -157,6 +174,22 @@ export default function Layout() {
   });
   const availability = availabilityQuery.data ?? null;
   const isAvailabilityBusy = availability?.status === "Busy";
+  const openAvailabilityIntervalsQuery = useQuery({
+    queryKey: [OPEN_AVAILABILITY_INTERVALS_QUERY, profile?.id],
+    enabled: !!profile?.id,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      if (!profile?.id) throw new Error("Your profile is unavailable.");
+      const { data, error } = await supabase
+        .from("availability_task_intervals")
+        .select("id, task_kind, task_id, project_id, site_id, job_id, ticket_id, engineer_id, remark, started_at, ended_at")
+        .eq("profile_id", profile.id)
+        .is("ended_at", null)
+        .order("started_at", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as AvailabilityTaskInterval[];
+    },
+  });
   const activeBreak = activeBreakQuery.data ?? null;
   const activeBreakId = activeBreak?.id;
   const startBreak = useMutation({
@@ -252,12 +285,10 @@ export default function Layout() {
   });
   const updateAvailability = useMutation({
     mutationFn: async ({
-      status,
       remark,
       engineerName = "",
       engineerNumber = "",
     }: {
-      status: AvailabilityValue;
       remark: string | null;
       engineerName?: string;
       engineerNumber?: string;
@@ -272,8 +303,9 @@ export default function Layout() {
           engineer.full_name.trim().toLocaleLowerCase()
           === cleanEngineerName.toLocaleLowerCase(),
       );
+      let engineerId: string | null = existingEngineer?.id ?? null;
       if (cleanEngineerName && !existingEngineer) {
-        const { error: engineerError } = await supabase
+        const { data: createdEngineer, error: engineerError } = await supabase
           .from("engineers")
           .insert({
             full_name: cleanEngineerName,
@@ -283,26 +315,27 @@ export default function Layout() {
           .select("id")
           .single();
         if (engineerError) throw engineerError;
+        engineerId = createdEngineer?.id ?? null;
         await queryClient.invalidateQueries({ queryKey: ["job-form-engineers"] });
         await queryClient.invalidateQueries({ queryKey: ["lookup", "engineers"] });
       }
-      const now = new Date().toISOString();
-      const { data, error } = await supabase
-        .from("availability_status")
-        .upsert(
-          {
-            user_id: profile.id,
-            status,
-            remark,
-            since: now,
-            updated_at: now,
-          },
-          { onConflict: "user_id" },
-        )
-        .select("user_id, status, remark, since, updated_at")
-        .single();
+      const { error } = await supabase.rpc("start_availability_busy", {
+        p_task_kind: busySite ? "site" : "general",
+        p_task_id: busySite?.id ?? null,
+        p_project_id: null,
+        p_engineer_id: engineerId,
+        p_remark: remark,
+      });
       if (error) throw error;
-      return data as AvailabilityRecord;
+
+      const { data: availabilityRow, error: availabilityError } = await supabase
+        .from("availability_status")
+        .select("user_id, status, remark, since, updated_at")
+        .eq("user_id", profile.id)
+        .maybeSingle();
+      if (availabilityError) throw availabilityError;
+      if (!availabilityRow) throw new Error("Could not load availability after update.");
+      return availabilityRow as AvailabilityRecord;
     },
     onSuccess: (row) => {
       setAvailabilityRemark("");
@@ -311,14 +344,50 @@ export default function Layout() {
       setBusyEngineerNumber("");
       setBusyEngineerNumberError("");
       setBusyModalOpen(false);
-      toast.success(row.status === "Busy" ? "Availability updated to Busy." : "You are now marked Free.");
+      toast.success("Availability updated to Busy.");
       queryClient.setQueryData([AVAILABILITY_QUERY, profile?.id], row);
+      void queryClient.invalidateQueries({ queryKey: [OPEN_AVAILABILITY_INTERVALS_QUERY, profile?.id] });
       void queryClient.invalidateQueries({ queryKey: ["online-now"] });
       void queryClient.invalidateQueries({ queryKey: ["activity-logs"] });
     },
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not update your availability.",
+      );
+    },
+  });
+  const closeAvailabilityIntervals = useMutation({
+    mutationFn: async (intervalIds: string[]) => {
+      if (!profile?.id) throw new Error("Your profile is unavailable.");
+      const { data, error } = await supabase.rpc(
+        "close_availability_task_intervals",
+        { p_interval_ids: intervalIds },
+      );
+      if (error) throw error;
+      return data as {
+        closed_count: number
+        open_count: number
+        status: "Busy" | "Free"
+      };
+    },
+    onSuccess: (result) => {
+      setCloseAvailabilityModalOpen(false);
+      setSelectedAvailabilityIntervalIds([]);
+      toast.success(
+        result.status === "Free"
+          ? "You are now marked Free."
+          : `You are still Busy on ${result.open_count} open task${result.open_count === 1 ? "" : "s"}.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: [AVAILABILITY_QUERY, profile?.id] });
+      void queryClient.invalidateQueries({ queryKey: [OPEN_AVAILABILITY_INTERVALS_QUERY, profile?.id] });
+      void queryClient.invalidateQueries({ queryKey: ["online-now"] });
+      void queryClient.invalidateQueries({ queryKey: ["activity-logs"] });
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not close the selected availability intervals.",
       );
     },
   });
@@ -538,9 +607,11 @@ export default function Layout() {
                   )}
                 </div>
                 {isAvailabilityBusy ? (
-                  <button type="button" role="menuitem" className="profile-menu-action" disabled={updateAvailability.isPending} onClick={() => {
+                  <button type="button" role="menuitem" className="profile-menu-action" disabled={closeAvailabilityIntervals.isPending} onClick={() => {
                     setProfileMenuOpen(false);
-                    updateAvailability.mutate({ status: "Free", remark: null });
+                    setSelectedAvailabilityIntervalIds([]);
+                    void openAvailabilityIntervalsQuery.refetch();
+                    setCloseAvailabilityModalOpen(true);
                   }}>
                     <span className="profile-action-icon profile-action-icon-green"><Icon name="activity" size={17} /></span>
                     <span>Mark Free</span>
@@ -593,6 +664,7 @@ export default function Layout() {
                     </button>
                   </>
                 )}
+                <PushReminderControl />
                 <button type="button" role="menuitem" className="profile-menu-action" onClick={() => {
                   setProfileMenuOpen(false);
                   setFeedbackError("");
@@ -790,7 +862,6 @@ export default function Layout() {
                     ? `${details.join(", ")}${context ? ` — ${context}` : ""}`
                     : context || null;
                   updateAvailability.mutate({
-                    status: "Busy",
                     remark,
                     engineerName: cleanEngineerName,
                     engineerNumber: busyEngineerNumber,
@@ -798,6 +869,103 @@ export default function Layout() {
                 }}
               >
                 {updateAvailability.isPending ? "Updating..." : "Confirm"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {closeAvailabilityModalOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget
+              && !closeAvailabilityIntervals.isPending
+            ) {
+              setCloseAvailabilityModalOpen(false);
+            }
+          }}
+        >
+          <section
+            className="modal break-confirmation"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="close-availability-title"
+          >
+            <h2 id="close-availability-title">Mark selected tasks Free?</h2>
+            <p>
+              Closing an interval calculates its call time. Your overall availability stays Busy until all open intervals are closed.
+            </p>
+            {openAvailabilityIntervalsQuery.isLoading ? (
+              <p className="muted small">Loading open intervals...</p>
+            ) : openAvailabilityIntervalsQuery.isError ? (
+              <div className="banner error" role="alert">Could not load open intervals.</div>
+            ) : (openAvailabilityIntervalsQuery.data ?? []).length === 0 ? (
+              <p className="hint">No open intervals are recorded.</p>
+            ) : (
+              <div className="availability-interval-list">
+                {(openAvailabilityIntervalsQuery.data ?? []).map((interval) => {
+                  const checked = selectedAvailabilityIntervalIds.includes(interval.id);
+                  const elapsedMinutes = Math.max(
+                    0,
+                    Math.round((Date.now() - new Date(interval.started_at).getTime()) / 60_000),
+                  );
+                  const label = interval.task_kind === "job"
+                    ? "Job"
+                    : interval.task_kind === "ticket"
+                      ? "Ticket"
+                      : interval.task_kind === "site"
+                        ? "Site"
+                        : "General";
+                  return (
+                    <label className="availability-interval-option" key={interval.id}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={closeAvailabilityIntervals.isPending}
+                        onChange={(event) => {
+                          setSelectedAvailabilityIntervalIds((ids) =>
+                            event.target.checked
+                              ? [...ids, interval.id]
+                              : ids.filter((id) => id !== interval.id),
+                          );
+                        }}
+                      />
+                      <span>
+                        <strong>{label} task</strong>
+                        <small>{elapsedMinutes}m open{interval.remark ? ` — ${interval.remark}` : ""}</small>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={closeAvailabilityIntervals.isPending}
+                onClick={() => {
+                  setCloseAvailabilityModalOpen(false);
+                  setSelectedAvailabilityIntervalIds([]);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  closeAvailabilityIntervals.isPending
+                  || openAvailabilityIntervalsQuery.isLoading
+                  || openAvailabilityIntervalsQuery.isError
+                  || (
+                    (openAvailabilityIntervalsQuery.data ?? []).length > 0
+                    && selectedAvailabilityIntervalIds.length === 0
+                  )
+                }
+                onClick={() => closeAvailabilityIntervals.mutate(selectedAvailabilityIntervalIds)}
+              >
+                {closeAvailabilityIntervals.isPending ? "Updating..." : "Mark Free"}
               </button>
             </div>
           </section>

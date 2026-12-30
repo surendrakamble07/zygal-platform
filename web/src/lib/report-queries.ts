@@ -3,6 +3,7 @@ import {
   calculateEmployeeProductivity,
   employeeProductivityDateBoundary,
   fetchAllPages,
+  type EmployeeProductivityAvailabilityInterval,
   type EmployeeProductivityMetric,
 } from './employee-productivity'
 import { jobsSelect, type JoinedJob } from './job-queries'
@@ -438,7 +439,7 @@ export async function fetchEmployeeProductivity(
   dateTo: string,
   profileId?: string,
 ): Promise<EmployeeProductivityRow[]> {
-  const [profiles, jobs, history, sessions] = await Promise.all([
+  const [profiles, jobs, history, sessions, availabilityIntervals] = await Promise.all([
     fetchAllPages((from, to) => {
       let query = supabase
         .from('profiles')
@@ -478,6 +479,16 @@ export async function fetchEmployeeProductivity(
       if (profileId) query = query.eq('user_id', profileId)
       return query.order('started_at', { ascending: false }).order('id', { ascending: false }).range(from, to)
     }),
+    fetchAllPages<EmployeeProductivityAvailabilityInterval>((from, to) => {
+      let query = supabase
+        .from('availability_task_intervals')
+        .select('profile_id, started_at, ended_at')
+        .not('ended_at', 'is', null)
+      if (dateFrom) query = query.gte('started_at', employeeProductivityDateBoundary(dateFrom))
+      if (dateTo) query = query.lt('started_at', employeeProductivityDateBoundary(dateTo, true))
+      if (profileId) query = query.eq('profile_id', profileId)
+      return query.order('started_at', { ascending: false }).order('id').range(from, to)
+    }),
   ])
 
   return calculateEmployeeProductivity(
@@ -488,5 +499,7 @@ export async function fetchEmployeeProductivity(
     dateFrom,
     dateTo,
     profileId,
+    Date.now(),
+    availabilityIntervals,
   )
 }

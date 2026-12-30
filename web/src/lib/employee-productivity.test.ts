@@ -8,6 +8,7 @@ import {
   type EmployeeProductivityProfile,
   type EmployeeProductivitySession,
   type EmployeeProductivityStatusChange,
+  type EmployeeProductivityAvailabilityInterval,
 } from './employee-productivity.ts'
 
 const profiles: EmployeeProductivityProfile[] = [
@@ -159,6 +160,40 @@ test('session date metrics use started_at and Asia/Kolkata calendar days', () =>
   const creator = rows.find((row) => row.profile_id === 'creator')
   strictEqual(creator?.login_days, 1)
   strictEqual(creator?.active_time, '1h 0m')
+})
+
+test('averages only completed availability intervals within the selected date range', () => {
+  const intervals: EmployeeProductivityAvailabilityInterval[] = [
+    {
+      profile_id: 'creator',
+      started_at: '2026-12-10T18:40:00.000Z',
+      ended_at: '2026-12-10T19:10:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      started_at: '2026-12-10T20:00:00.000Z',
+      ended_at: '2026-12-10T20:40:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      started_at: '2026-12-10T21:00:00.000Z',
+      ended_at: null,
+    },
+  ]
+
+  const rows = calculateEmployeeProductivity(
+    profiles,
+    [],
+    [],
+    [],
+    '2026-12-11',
+    '2026-12-11',
+    undefined,
+    Date.now(),
+    intervals,
+  )
+
+  strictEqual(rows.find((row) => row.profile_id === 'creator')?.average_call_time, '35m')
 })
 
 test('rejects a failed later page instead of returning accumulated partial rows', async () => {
