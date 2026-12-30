@@ -41,6 +41,7 @@ export interface EmployeeProductivitySession {
 
 export interface EmployeeProductivityAvailabilityInterval {
   profile_id: string
+  project_id?: string | null
   started_at: string
   ended_at: string | null
 }
@@ -100,10 +101,36 @@ function formatActiveTime(milliseconds: number): string {
   return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
 }
 
-function formatAverageCallTime(milliseconds: number, count: number): string {
+export function formatAverageCallTime(milliseconds: number, count: number): string {
   if (count === 0) return "0m"
   const averageMinutes = Math.max(0, Math.round(milliseconds / count / 60_000))
   return `${averageMinutes}m`
+}
+
+export function calculateProjectAverageCallTime(
+  intervals: EmployeeProductivityAvailabilityInterval[],
+  projectId: string,
+  profileId: string,
+): string {
+  let milliseconds = 0
+  let count = 0
+
+  for (const interval of intervals) {
+    if (
+      !interval.ended_at
+      || interval.project_id !== projectId
+      || interval.profile_id !== profileId
+    ) continue
+
+    const started = new Date(interval.started_at).getTime()
+    const ended = new Date(interval.ended_at).getTime()
+    if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) continue
+
+    milliseconds += ended - started
+    count += 1
+  }
+
+  return formatAverageCallTime(milliseconds, count)
 }
 
 function isLaterStatusChange(

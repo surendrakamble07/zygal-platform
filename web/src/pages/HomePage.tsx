@@ -3,6 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/auth-context";
 import {
+  calculateProjectAverageCallTime,
+  employeeProductivityDateBoundary,
+  fetchAllPages,
+  type EmployeeProductivityAvailabilityInterval,
+} from "../lib/employee-productivity";
+import {
   currentMonthStart,
   kolkataDateRange,
   kolkataTodayDate,
@@ -285,6 +291,7 @@ function PortfolioEmployeeMetricCards({
   projectId,
   employeeId,
   range,
+  averageCallTime,
 }: {
   summary: ReturnType<typeof summarizePortfolioJobs>;
   isLoading: boolean;
@@ -292,6 +299,7 @@ function PortfolioEmployeeMetricCards({
   projectId: string;
   employeeId: string;
   range: { start: string; end: string };
+  averageCallTime: string;
 }) {
   const totalJobsNavigation = createPortfolioJobNavigation(projectId, range, employeeId);
   const liveCompletedNavigation = createPortfolioJobNavigation(projectId, range, employeeId, "Completed,Live");
@@ -310,6 +318,7 @@ function PortfolioEmployeeMetricCards({
       <KpiCard label="Live + Completed" value={summary.liveCompletedJobs} icon="chart" tone="ok" to={liveCompletedNavigation.to} state={liveCompletedNavigation.state} isLoading={isLoading} isUnavailable={isUnavailable} />
       <KpiCard label="Material Status" value={summary.materialPending} icon="smartphone" tone="bad" to={`/reports?${materialParams.toString()}`} isLoading={isLoading} isUnavailable={isUnavailable} />
       <KpiCard label="Handover Pending" value={summary.handoverPendingJobs} icon="clipboard-list" tone="warn" to={handoverPendingNavigation.to} state={handoverPendingNavigation.state} isLoading={isLoading} isUnavailable={isUnavailable} />
+      <KpiCard label="Average Call Time" value={averageCallTime} icon="activity" tone="blue" isLoading={isLoading} isUnavailable={isUnavailable} />
     </div>
   );
 }
@@ -573,6 +582,41 @@ export default function HomePage() {
         jobs.push(...page);
         if (page.length < pageSize) return jobs;
       }
+    },
+  });
+  const projectAverageCallTime = useQuery({
+    queryKey: [
+      "portfolio-project-employee-average-call-time",
+      selectedPortfolioProjectId,
+      selectedPortfolioEmployeeId,
+      selectedRange.start,
+      selectedRange.end,
+    ],
+    enabled: Boolean(selectedPortfolioProjectId && selectedPortfolioEmployeeId),
+    queryFn: async (): Promise<string> => {
+      if (!selectedPortfolioProjectId || !selectedPortfolioEmployeeId) return "0m";
+
+      const intervals = await fetchAllPages<EmployeeProductivityAvailabilityInterval>((from, to) => {
+        let query = supabase
+          .from("availability_task_intervals")
+          .select("profile_id, project_id, started_at, ended_at")
+          .eq("profile_id", selectedPortfolioEmployeeId)
+          .eq("project_id", selectedPortfolioProjectId)
+          .not("ended_at", "is", null)
+          .gte("started_at", employeeProductivityDateBoundary(selectedRange.start))
+          .lt("started_at", employeeProductivityDateBoundary(selectedRange.end));
+
+        return query
+          .order("started_at", { ascending: false })
+          .order("id")
+          .range(from, to);
+      });
+
+      return calculateProjectAverageCallTime(
+        intervals,
+        selectedPortfolioProjectId,
+        selectedPortfolioEmployeeId,
+      );
     },
   });
   const attendance = useQuery({
@@ -1062,15 +1106,15 @@ export default function HomePage() {
               <>
                 <div className="dashboard-kpi-group-heading" style={{ flexWrap: "wrap", gap: 8 }}>
                   <div><p className="dashboard-eyebrow">Employee Performance</p><h3>{selectedPortfolioEmployee.full_name}</h3></div>
-                  <span className="reporting-period">Average Call Time: <strong>Not Available</strong></span>
                 </div>
                 <PortfolioEmployeeMetricCards
                   summary={selectedEmployeeJobSummary}
-                  isLoading={projectJobs.isPending && !projectJobs.data}
-                  isUnavailable={projectJobs.isError && !projectJobs.data}
+                  isLoading={(projectJobs.isPending && !projectJobs.data) || (projectAverageCallTime.isPending && !projectAverageCallTime.data)}
+                  isUnavailable={(projectJobs.isError && !projectJobs.data) || (projectAverageCallTime.isError && !projectAverageCallTime.data)}
                   projectId={selectedPortfolioProjectId}
                   employeeId={selectedPortfolioEmployeeId}
                   range={selectedRange}
+                  averageCallTime={projectAverageCallTime.data ?? "0m"}
                 />
                 <PortfolioRatioCards
                   summary={selectedEmployeeJobSummary}

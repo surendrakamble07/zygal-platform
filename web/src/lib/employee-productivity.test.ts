@@ -2,6 +2,7 @@ import { deepEqual, rejects, strictEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   calculateEmployeeProductivity,
+  calculateProjectAverageCallTime,
   employeeProductivityDateBoundary,
   fetchAllPages,
   type EmployeeProductivityJob,
@@ -194,6 +195,56 @@ test('averages only completed availability intervals within the selected date ra
   )
 
   strictEqual(rows.find((row) => row.profile_id === 'creator')?.average_call_time, '35m')
+})
+
+test('calculates project-specific average call time only for completed matching intervals', () => {
+  const intervals: EmployeeProductivityAvailabilityInterval[] = [
+    {
+      profile_id: 'creator',
+      project_id: 'project-a',
+      started_at: '2026-12-10T18:40:00.000Z',
+      ended_at: '2026-12-10T19:10:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      project_id: 'project-a',
+      started_at: '2026-12-10T20:00:00.000Z',
+      ended_at: '2026-12-10T20:40:00.000Z',
+    },
+    {
+      profile_id: 'caller',
+      project_id: 'project-a',
+      started_at: '2026-12-10T20:00:00.000Z',
+      ended_at: '2026-12-11T20:00:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      project_id: 'project-b',
+      started_at: '2026-12-10T20:00:00.000Z',
+      ended_at: '2026-12-11T20:00:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      project_id: null,
+      started_at: '2026-12-10T20:00:00.000Z',
+      ended_at: '2026-12-11T20:00:00.000Z',
+    },
+    {
+      profile_id: 'creator',
+      project_id: 'project-a',
+      started_at: '2026-12-10T21:00:00.000Z',
+      ended_at: null,
+    },
+  ]
+
+  strictEqual(
+    calculateProjectAverageCallTime(intervals, 'project-a', 'creator'),
+    '35m',
+  )
+  strictEqual(
+    calculateProjectAverageCallTime([], 'project-a', 'creator'),
+    '0m',
+  )
 })
 
 test('rejects a failed later page instead of returning accumulated partial rows', async () => {
